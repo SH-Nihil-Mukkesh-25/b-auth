@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "B-Auth",
+  "version": "0.1.0",
+  "description": "Share signed-in tabs with local coding agents, safely.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsJ9A6W/GLwUu/Ob3AFwdq6EySFn8KmqrO1O0CXGdkd8VQ06Z8mingT0M4yGoqIIk4bhNWJfLAvjDptWfLLBDzJIngxMeHq47cJq36iFpHTw2YDFEr0hoepH1Bf9EMQsAdfRhXlKingkWIzUDVZqZ6wzGeBH1J2QWHGVtpKi4uXMYSywP626CHymxxySkhfh9JSlgnfb9+jSPKcDq1joGr2puMTMHXZEfeL+cUfWLoTtNsBe372y6LiTvCRb4AC3SqlKWEt1LzQSCu27hEVvaPsS0GQyNn++RTr8s3WRyi2K/jho3oITaA01iMY9E3o1cG1gx+0DHnDGnAzGt5+QF+QIDAQAB",
+  "minimum_chrome_version": "138",
+  "permissions": [
+    "sidePanel",
+    "tabs",
+    "scripting",
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "B-Auth"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' ws://127.0.0.1:* https://*.googleapis.com https://firebase.googleapis.com https://firebaseinstallations.googleapis.com https://content-firebaseappcheck.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com"
+  }
+}

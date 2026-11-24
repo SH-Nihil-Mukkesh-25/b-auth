@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bauth-mcp"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["mcp>=2", "python-dotenv", "firebase-admin", "websockets>=13", "pydantic>=2"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio"]
+
+[tool.setuptools]
+packages = ["bauth_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

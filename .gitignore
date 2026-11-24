@@ -1,0 +1,25 @@
+# secrets and local config (never commit)
+.env
+.env.*
+!.env.example
+cred.json
+*service-account*.json
+packages/extension/src/firebase.config.ts
+opencode-demo/opencode.json
+PAIRING_CODE.txt
+
+# dependencies and build output
+node_modules/
+.venv/
+dist/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# generated test helpers
+apps/demo-dashboard/public/extractor.*.js
+
+# editor / OS
+.DS_Store
+Thumbs.db

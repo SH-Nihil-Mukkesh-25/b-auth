@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "bauth": {
+      "type": "local",
+      "command": ["ABSOLUTE/PATH/TO/B-Auth/.venv/Scripts/python.exe", "-m", "bauth_mcp"],
+      "enabled": true,
+      "environment": { "BAUTH_EXTENSION_ID": "apgoefkcmnggjfgkijbkohlahoeklkec" }
+    }
+  }
+}

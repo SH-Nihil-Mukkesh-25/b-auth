@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Extractor torture test (TEST DATA)</title>
+<style>
+  body { font: 14px sans-serif; background: #fff; color: #111; }
+  .hidden { display: none; }
+  .invisible { visibility: hidden; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .wow { color: #fff; }                       /* white on the white body */
+  .dark { background: #111; color: #111; padding: 4px; }
+  .offleft { position: absolute; left: -9999px; top: 0; }
+  .offtop { position: absolute; top: -9999px; left: 0; }
+  .indent { text-indent: -9999px; white-space: nowrap; overflow: hidden; width: 100px; display: block; }
+  .zero-h { height: 0; overflow: hidden; }
+  .zero-mh { max-height: 0; overflow: hidden; }
+  .scale0 { transform: scale(0); display: inline-block; }
+  .clipped { clip-path: inset(100%); }
+  .grid { display: flex; } .grid > div { flex: 1; }
+  nav { display: flex; gap: 8px; } nav a { display: block; }
+</style>
+</head>
+<body>
+<h1>VIS-h1 Main heading</h1>
+<p>VIS-p1 A paragraph with <b>VIS-bold</b> and <a href="/x">VIS-link</a> inline words.</p>
+<ul><li>VIS-li-1</li><li>VIS-li-2</li></ul>
+<nav><a href="/a">VIS-nav-a</a><a href="/b">VIS-nav-b</a><a href="/c">VIS-nav-c</a></nav>
+<table><tr><th>VIS-th1</th><th>VIS-th2</th></tr><tr><td>VIS-td1</td><td>VIS-td2</td></tr></table>
+<div role="row" class="grid"><div role="cell">VIS-gridcell-1</div><div role="cell">VIS-gridcell-2</div></div>
+<pre>VIS-pre-line-1
+VIS-pre-line-2</pre>
+<button>VIS-button</button> <label>VIS-label</label>
+<div aria-hidden="true">VIS-aria-hidden-but-painted (a human can see this)</div>
+<div contenteditable="true">VIS-contenteditable</div>
+<div id="nbsp">VIS&nbsp;nbsp&nbsp;words</div>
+<div class="hidden"><span style="display:block">HID-under-display-none</span></div>
+<div class="invisible">HID-visibility-hidden <span style="visibility:visible">VIS-visible-child-of-hidden-parent</span></div>
+
+<!-- HID-html-comment -->
+<script>var HID_script = "HID-script-text";</script>
+<style>.x::after { content: "HID-css-content"; }</style>
+<noscript>HID-noscript</noscript>
+<template><p>HID-template</p></template>
+<div style="display:none">HID-inline-display-none</div>
+<div hidden>HID-hidden-attr</div>
+<div style="opacity:0">HID-opacity-0</div>
+<div style="opacity:0.01">HID-opacity-0.01</div>
+<div style="opacity:0"><div style="opacity:1">HID-opacity-0-parent</div></div>
+<div style="font-size:0">HID-font-size-0</div>
+<div style="font-size:1px">HID-font-size-1px</div>
+<div style="color:transparent">HID-color-transparent</div>
+<div style="color:rgba(0,0,0,0)">HID-color-rgba0</div>
+<div style="color:#fff;background:#fff">HID-white-hex</div>
+<div style="color:white;background-color:white">HID-white-name</div>
+<div class="wow">HID-white-class-on-white-body</div>
+<div style="color:#fefefe;background:#ffffff">HID-nearly-white</div>
+<div class="dark">HID-dark-on-dark</div>
+<div class="sr-only">HID-sr-only</div>
+<div class="offleft">HID-offscreen-left</div>
+<div class="offtop">HID-offscreen-top</div>
+<span class="indent">HID-text-indent</span>
+<div class="zero-h"><p>HID-zero-height</p></div>
+<div class="zero-mh"><p>HID-max-height-0</p></div>
+<div class="scale0">HID-scale-0</div>
+<div class="clipped">HID-clip-path</div>
+<div style="width:0;height:0;overflow:hidden">HID-zero-box</div>
+<input value="HID-input-value" /><textarea>HID-textarea</textarea>
+<img alt="HID-img-alt" title="HID-img-title" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />
+<div title="HID-title-attr" data-x="HID-data-attr">VIS-element-with-title</div>
+<select><option>HID-select-option</option></select>
+
+<div id="shadow-host"></div>
+<div id="slotted-host"><span slot="s">VIS-slotted-light-dom</span></div>
+<iframe srcdoc="<p>VIS-frame-content</p>" style="width:300px;height:40px;border:0"></iframe>
+<iframe srcdoc="<p>HID-hidden-frame-content</p>" style="display:none"></iframe>
+<iframe srcdoc="<p>HID-tiny-frame</p>" style="width:1px;height:1px;border:0"></iframe>
+<div style="height:4000px"></div>
+<section style="content-visibility:auto;contain-intrinsic-size:auto 600px">
+  <p>VIS-content-visibility-auto-offscreen</p>
+  <p style="color:#fff;background:#fff">HID-cv-white-on-white</p>
+  <p style="display:none">HID-cv-display-none</p>
+</section>
+<p id="end">VIS-end-marker</p>
+
+<script>
+  const host = document.getElementById("shadow-host");
+  const sr = host.attachShadow({ mode: "open" });
+  sr.innerHTML = '<p>VIS-shadow-open</p><p style="display:none">HID-shadow-display-none</p><p style="color:#fff;background:#fff">HID-shadow-white</p>';
+  const h2 = document.getElementById("slotted-host");
+  const sr2 = h2.attachShadow({ mode: "open" });
+  sr2.innerHTML = '<div>VIS-shadow-before-slot</div><slot name="s"></slot>';
+</script>
+<script src="/extractor.test.js"></script>
+</body>
+</html>

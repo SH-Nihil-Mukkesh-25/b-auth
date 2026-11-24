@@ -1,0 +1,128 @@
+"""T3.2/T3.4 Localhost WebSocket bridge to the extension."""
+import asyncio
+import json
+import secrets
+import uuid
+from typing import Any, Optional
+
+from websockets.asyncio.server import serve
+
+from .audit import Auditor, build_record
+from .logutil import get_logger
+from .registry import Bundle, BauthError, Registry
+from .secrets_out import write_env_local
+
+log = get_logger()
+
+
+class Bridge:
+    def __init__(self, registry: Registry, extension_id: Optional[str], host="127.0.0.1", port=8765,
+                 auditor: Optional[Auditor] = None):
+        self.registry = registry
+        self.host, self.port = host, port
+        self.origin = f"chrome-extension://{extension_id}" if extension_id else None
+        self.pairing = f"{secrets.randbelow(10**6):06d}"
+        self.auditor = auditor or Auditor()
+        self.ws = None  # paired connection
+        self.nano_ready = False
+        self._pending: dict[str, asyncio.Future] = {}
+        self._server = None
+        self.start_error = ""
+        self.write_pairing_file = False
+
+    @property
+    def paired(self) -> bool:
+        return self.ws is not None
+
+    async def start(self):
+        origins = [self.origin] if self.origin else None
+        try:
+            self._server = await serve(self._handler, self.host, self.port, origins=origins)
+        except OSError as e:
+            # Another B-Auth server (or program) owns the port. Keep MCP alive so the agent sees a clear error.
+            self.start_error = f"Port {self.port} is busy ({e.strerror}). Close the other B-Auth server or set BAUTH_PORT."
+            log.error(self.start_error)
+            return
+        if self.port == 0:
+            self.port = self._server.sockets[0].getsockname()[1]
+        log.info("B-Auth bridge on ws://%s:%s  pairing code: %s", self.host, self.port, self.pairing)
+        # Also write it to a git-ignored file, because agents like OpenCode hide the server's stderr.
+        if self.write_pairing_file:  # off in tests so they never overwrite the real server's code
+            try:
+                from pathlib import Path
+                Path(__file__).resolve().parent.parent.joinpath("PAIRING_CODE.txt").write_text(self.pairing + "\n")
+            except OSError:
+                pass
+        # Pairing code goes to stderr on purpose (stdout is MCP).
+        print(f"B-Auth pairing code: {self.pairing}", file=__import__("sys").stderr, flush=True)
+
+    async def stop(self):
+        if self._server:
+            self._server.close()
+            await self._server.wait_closed()
+
+    async def _handler(self, ws):
+        origin = ws.request.headers.get("Origin", "")
+        if not origin.startswith("chrome-extension://") and self.origin is None and origin:
+            await ws.close(1008, "bad origin")
+            return
+        authed = False
+        try:
+            async for raw in ws:
+                msg = json.loads(raw)
+                t = msg.get("type")
+                if not authed:
+                    if t == "hello" and secrets.compare_digest(str(msg.get("pairing", "")), self.pairing):
+                        authed, self.ws = True, ws
+                        await ws.send(json.dumps({"type": "hello_ok"}))
+                        continue
+                    await ws.close(1008, "unpaired")
+                    return
+                await self._on_message(msg)
+        finally:
+            if self.ws is ws:
+                self.ws = None
+                self.nano_ready = False
+            for f in self._pending.values():
+                if not f.done():
+                    f.set_exception(BauthError("EXTENSION_DISCONNECTED", "Extension disconnected"))
+
+    async def _on_message(self, msg: dict[str, Any]):
+        t = msg.get("type")
+        if t == "bundle_upsert":
+            self.registry.upsert(Bundle(**msg["bundle"]))
+        elif t == "bundle_revoke":
+            self.registry.revoke(msg["code"])
+        elif t == "status":
+            self.nano_ready = bool(msg.get("nanoReady"))
+        elif t == "capture_result":
+            f = self._pending.get(msg["id"])
+            if f and not f.done():
+                f.set_result(msg["result"])
+        elif t == "secret_handoff":
+            try:
+                p = write_env_local(msg["projectDir"], msg["handle"], msg["value"])
+                log.info("wrote secret handle %s to %s", msg["handle"], p)
+            except Exception as e:
+                log.warning("handoff failed: %s", e)
+
+    async def request_capture(self, code: str, purpose: str = "", timeout: float = 150) -> dict[str, Any]:
+        b = self.registry.check(code)
+        if not self.ws:
+            raise BauthError("NOT_PAIRED", "Extension is not paired. Open the B-Auth side panel and enter the pairing code")
+        self.registry.consume(code)
+        rid = uuid.uuid4().hex
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[rid] = fut
+        try:
+            await self.ws.send(json.dumps({"type": "capture_request", "id": rid, "code": b.code, "purpose": purpose}))
+            result = await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            raise BauthError("TIMEOUT", f"Extension did not answer within {timeout:g}s")
+        finally:
+            self._pending.pop(rid, None)
+        if result.get("error"):
+            raise BauthError("READ_FAILED", result["error"])
+        for s in result.get("sites", []):
+            self.auditor.write(build_record(b.code, s.get("host", ""), s.get("receipt", {})))
+        return result
