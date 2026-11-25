@@ -14,11 +14,22 @@ export interface SiteResult { host: string; title: string; markdown: string; rec
 export interface CaptureResult { code: string; sites: SiteResult[]; merged?: string; error?: string }
 
 // WebSocket protocol (JSON text frames)
+export interface Policy {
+  allow_cloud_recipes: "off" | "ask" | "on";
+  never_send_hosts: string[];
+  vocab_allowlist: string[];
+  spotcheck_rate: number;
+  recipe_model: string;
+  recipe_model_fallback: string;
+}
 export type ServerMsg =
   | { type: "hello_ok" }
+  | { type: "policy"; values: Policy; source: "remote-config" | "template" | string }
+  | { type: "appcheck_token"; id: string; token?: string; expireTimeMillis?: number; error?: string }
   | { type: "capture_request"; id: string; code: string; purpose?: string };
 export type ClientMsg =
   | { type: "hello"; pairing: string }
+  | { type: "appcheck_request"; id: string; appId: string }
   | { type: "bundle_upsert"; bundle: AccessBundle }
   | { type: "bundle_revoke"; code: string }
   | { type: "status"; nanoReady: boolean }

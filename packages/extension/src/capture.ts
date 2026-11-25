@@ -1,6 +1,14 @@
 import { mergeFrames, type FrameResult } from "@bauth/pipeline";
 import { pageExtractor } from "./extract";
 
+/** Structure capture for recipes: top frame only, visible content only. The tree stays in the extension. */
+export async function captureStructure(tabId: number) {
+  const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: pageExtractor });
+  if (!r?.result) throw new Error("CAPTURE_FAILED");
+  if (!r.result.layoutOk) throw new Error("TAB_NOT_RENDERED: bring the tab to the front once, then try again.");
+  return r.result;
+}
+
 /** T4.9 Capture only the tab ids in a bundle: visible text from every frame, hidden content removed in-page. */
 export async function captureTab(tabId: number): Promise<{ lines: string[]; url: string }> {
   const results = await chrome.scripting.executeScript({

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AccessBundle, CaptureResult, SiteResult } from "@bauth/shared";
 import { runBundle, rescan } from "@bauth/pipeline";
-import { BridgeClient } from "./bridge";
+import { bridge } from "./bridge";
+import { CloudRecipes } from "./CloudRecipes";
 import { captureTab } from "./capture";
 import { nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
 
-const bridge = new BridgeClient();
 const EXPIRY: [string, number | "once"][] = [["Once", "once"], ["5 min", 5], ["15 min", 15], ["1 h", 60]];
 const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 
@@ -31,6 +31,7 @@ export function App() {
   const [live, setLive] = useState<string>("");
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState("");
+  const [readTabIds, setReadTabIds] = useState<number[]>([]);
   const counter = useRef(1);
   const bundlesRef = useRef<AccessBundle[]>([]);
   bundlesRef.current = bundles;
@@ -72,6 +73,7 @@ export function App() {
       const used = { ...b, readsUsed: b.readsUsed + 1 };
       setBundles((bs) => bs.map((x) => (x.code === b.code ? used : x)));
       setReceipts((r) => [{ code: b.code, sites: result.sites, merged: result.merged, at: Date.now() }, ...r]);
+      setReadTabIds(b.tabs.map((t) => t.tabId));
     } catch (e: any) {
       result = { code: req.code, sites: [], error: e?.code === "NANO_UNAVAILABLE" || /Nano/.test(String(e?.message)) ? `NANO_UNAVAILABLE: ${e.message}` : String(e?.message ?? e) };
     }
@@ -186,6 +188,8 @@ export function App() {
           </div>
         </section>
       ))}
+
+      <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} nanoReady={nano.state === "ready"} />
 
       {receipts.map((r) => (
         <section className="card" key={r.at}>

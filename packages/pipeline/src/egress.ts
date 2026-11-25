@@ -80,6 +80,9 @@ export const ROUTES: ReadonlySet<string> = new Set(
 export interface GuardOptions { extraVocab?: string[]; maxBytes?: number; maxDepth?: number }
 const vocabOf = (o?: GuardOptions) => (o?.extraVocab?.length ? new Set([...VOCAB_BASE, ...o.extraVocab.map((w) => w.toLowerCase())]) : VOCAB_BASE);
 
+/** True if a single lowercase token is in the shipped vocabulary. */
+export const isVocab = (t: string) => VOCAB_BASE.has(t);
+
 // ---------- helpers ----------
 export const tokensOf = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 /** Class tokens also split camelCase. */

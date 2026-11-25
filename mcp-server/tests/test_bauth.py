@@ -23,6 +23,8 @@ def bundle(code="a#1", **kw):
 async def start():
     reg = Registry()
     br = Bridge(reg, EXT, port=0)
+    br.policy_fn = lambda: {"values": {"allow_cloud_recipes": "ask"}, "source": "test"}
+    br.mint = lambda app_id: {"token": "tok-for-" + app_id, "expireTimeMillis": 1}
     await br.start()
     return reg, br
 
@@ -35,6 +37,8 @@ async def pair(br):
     ws = await connect(url(br), origin=f"chrome-extension://{EXT}")
     await ws.send(json.dumps({"type": "hello", "pairing": br.pairing}))
     assert json.loads(await ws.recv())["type"] == "hello_ok"
+    pol = json.loads(await ws.recv())
+    assert pol["type"] == "policy" and pol["values"]["allow_cloud_recipes"] == "ask"
     return ws
 
 
@@ -129,3 +133,35 @@ def test_env_local_handoff(tmp_path):
     assert ".env.local" in (tmp_path / ".gitignore").read_text().splitlines()
     with pytest.raises(ValueError):
         write_env_local(str(tmp_path), "bad name", "x")
+
+
+async def test_appcheck_token_only_for_paired_extension():
+    _, br = await start()
+    try:
+        ws = await pair(br)
+        await ws.send(json.dumps({"type": "appcheck_request", "id": "r1", "appId": "1:2:web:3"}))
+        msg = json.loads(await ws.recv())
+        assert msg == {"type": "appcheck_token", "id": "r1", "token": "tok-for-1:2:web:3", "expireTimeMillis": 1}
+        await ws.send(json.dumps({"type": "appcheck_request", "id": "r2", "appId": "nope"}))
+        assert json.loads(await ws.recv())["error"]
+        await ws.close()
+        # an unpaired socket gets closed instead of a token
+        ws2 = await connect(url(br), origin=f"chrome-extension://{EXT}")
+        await ws2.send(json.dumps({"type": "appcheck_request", "id": "r3", "appId": "1:2:web:3"}))
+        with pytest.raises(Exception):
+            await ws2.recv()
+    finally:
+        await br.stop()
+
+
+def test_policy_falls_back_to_template(monkeypatch):
+    from bauth_mcp import policy
+
+    policy._cache.clear()
+    monkeypatch.setattr(policy, "_remote", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+    pol = policy.get_policy()
+    assert pol["source"] == "template"
+    assert pol["values"]["allow_cloud_recipes"] == "ask"
+    assert "mail.google.com" in pol["values"]["never_send_hosts"]
+    assert pol["values"]["spotcheck_rate"] == 0.05
+    policy._cache.clear()

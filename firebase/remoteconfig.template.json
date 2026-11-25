@@ -30,16 +30,16 @@
     },
     "recipe_model": {
       "defaultValue": {
-        "value": "gemini-3.8-flash"
+        "value": "gemini-3.5-flash"
       },
-      "description": "Cloud model for recipe generation (skeletons only). Verified working with App Check on 2026-11-25.",
+      "description": "Cloud model for recipe generation (skeletons only). Live test 2026-11-25: 4-8 s, best recipes. gemini-3.8-flash hung 81 s then HTTP 500.",
       "valueType": "STRING"
     },
     "recipe_model_fallback": {
       "defaultValue": {
         "value": "gemini-3.5-flash-lite"
       },
-      "description": "Used when recipe_model returns 429/500.",
+      "description": "Used when recipe_model fails (429/500/timeout). Live test: 1.7-2.3 s, slightly vaguer recipes.",
       "valueType": "STRING"
     }
   }
