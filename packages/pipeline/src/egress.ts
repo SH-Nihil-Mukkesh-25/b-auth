@@ -19,6 +19,7 @@ export interface RawNode {
   a?: string; // aria-label
   x?: string[]; // direct visible text pieces
   k?: RawNode[]; // visible element children
+  i?: number; // node id assigned by the extractor (links text lines back to structure, local only)
 }
 
 // ---------- skeleton (what may be sent) ----------
@@ -56,8 +57,8 @@ export const ROLES: ReadonlySet<string> = new Set(
 );
 /** Words that only the skeleton grammar itself uses. */
 const GRAMMAR: ReadonlySet<string> = new Set(["text", "len", "has", "digits", "label", "seg", "xl", "custom", "host", "path", "root"]);
-const LABEL_TAGS = new Set(["th", "label", "dt", "legend", "caption", "summary", "h1", "h2", "h3", "h4", "h5", "h6"]);
-const LABEL_ROLES = new Set(["columnheader", "rowheader", "heading"]);
+export const LABEL_TAGS = new Set(["th", "label", "dt", "legend", "caption", "summary", "h1", "h2", "h3", "h4", "h5", "h6"]);
+export const LABEL_ROLES = new Set(["columnheader", "rowheader", "heading"]);
 const INLINE_FLATTEN = new Set(["b", "i", "em", "strong", "small", "u", "s", "mark", "code", "kbd", "samp", "var", "sub", "sup", "abbr", "cite", "q", "time"]);
 
 export const HASH_TOKEN = "⟨h⟩";
@@ -78,7 +79,7 @@ export const ROUTES: ReadonlySet<string> = new Set(
 );
 
 export interface GuardOptions { extraVocab?: string[]; maxBytes?: number; maxDepth?: number }
-const vocabOf = (o?: GuardOptions) => (o?.extraVocab?.length ? new Set([...VOCAB_BASE, ...o.extraVocab.map((w) => w.toLowerCase())]) : VOCAB_BASE);
+export const vocabOf = (o?: GuardOptions) => (o?.extraVocab?.length ? new Set([...VOCAB_BASE, ...o.extraVocab.map((w) => w.toLowerCase())]) : VOCAB_BASE);
 
 /** True if a single lowercase token is in the shipped vocabulary. */
 export const isVocab = (t: string) => VOCAB_BASE.has(t);
@@ -86,7 +87,7 @@ export const isVocab = (t: string) => VOCAB_BASE.has(t);
 // ---------- helpers ----------
 export const tokensOf = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 /** Class tokens also split camelCase. */
-const classTokens = (s: string): string[] =>
+export const classTokens = (s: string): string[] =>
   s.split(/\s+/).flatMap((c) => c.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[^A-Za-z0-9]+/)).map((t) => t.toLowerCase()).filter(Boolean);
 const looksHashed = (t: string) => t.length >= 5 && /\d/.test(t) && /[a-z]/.test(t);
 
@@ -123,7 +124,7 @@ export function urlTemplate(url: string, _opts?: GuardOptions): { host: string; 
 }
 
 // ---------- build ----------
-function fullText(n: RawNode): string {
+export function fullText(n: RawNode): string {
   return [...(n.x ?? []), ...(n.k ?? []).map(fullText)].join(" ");
 }
 

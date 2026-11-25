@@ -1,4 +1,4 @@
-import { mergeFrames, type FrameResult } from "@bauth/pipeline";
+import { mergeFrames, type FrameResult, type Capture } from "@bauth/pipeline";
 import { pageExtractor } from "./extract";
 
 /** Structure capture for recipes: top frame only, visible content only. The tree stays in the extension. */
@@ -10,7 +10,7 @@ export async function captureStructure(tabId: number) {
 }
 
 /** T4.9 Capture only the tab ids in a bundle: visible text from every frame, hidden content removed in-page. */
-export async function captureTab(tabId: number): Promise<{ lines: string[]; url: string }> {
+export async function captureTab(tabId: number): Promise<Capture> {
   const results = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
     func: pageExtractor,
@@ -22,11 +22,12 @@ export async function captureTab(tabId: number): Promise<{ lines: string[]; url:
       url: r.result!.url,
       lines: r.result!.lines,
       hiddenFrames: r.result!.hiddenFrames,
+      parts: r.result!.parts,
     }));
   if (!frames.length) throw new Error("CAPTURE_FAILED");
   const top = results.find((r) => (r.frameId ?? 0) === 0)?.result;
   if (top && !top.layoutOk)
     throw new Error("TAB_NOT_RENDERED: this tab has no layout yet. Open the tab once (bring it to the front), then read again.");
   const m = mergeFrames(frames);
-  return { lines: m.lines, url: m.url };
+  return { lines: m.lines, parts: m.parts, url: m.url, tree: top?.tree, title: top?.title };
 }

@@ -29,4 +29,10 @@ export async function approveWords(host: string, words: string[]) {
   s.words[host] = [...new Set([...(s.words[host] ?? []), ...words])].sort();
   await save(s);
 }
+export async function markStaleLocal(r: Recipe, reason: string) {
+  const s = await load();
+  const k = recipeKey(r.site, r.pathTemplate, r.fingerprint);
+  s.recipes[k] = { ...r, stale: reason };
+  await save(s);
+}
 export async function logEgress(e: Egress) { const s = await load(); s.egress = [e, ...s.egress].slice(0, 200); await save(s); }

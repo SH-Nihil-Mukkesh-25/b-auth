@@ -165,3 +165,48 @@ def test_policy_falls_back_to_template(monkeypatch):
     assert "mail.google.com" in pol["values"]["never_send_hosts"]
     assert pol["values"]["spotcheck_rate"] == 0.05
     policy._cache.clear()
+
+
+async def test_recipe_store_rpc_paired_only_and_validated():
+    from bauth_mcp import recipe_store
+
+    _, br = await start()
+    saved = {}
+
+    class FakeStore:
+        def get(self, host, path, fp):
+            recipe_store.validate(host, path, fp)
+            return {"recipe": saved.get(fp), "stale": None, "others": len(saved) - (fp in saved)}
+
+        def put(self, host, path, fp, recipe, skeleton, model):
+            recipe_store.validate(host, path, fp, recipe, skeleton)
+            saved[fp] = {**recipe, "model": model, "createdAt": 1}
+
+        def mark_stale(self, host, path, fp, reason):
+            recipe_store.validate(host, path, fp)
+
+    br.recipes = FakeStore()
+    fp, fp2 = "a" * 64, "b" * 64
+    try:
+        ws = await pair(br)
+        ok = {"regions": [{"match": {"header": "name"}, "action": "redact", "kind": "pii.name"}], "fields": []}
+        await ws.send(json.dumps({"type": "recipe_put", "id": "p1", "host": "app.test", "path": "/customers", "fingerprint": fp, "recipe": ok, "skeleton": {"v": 1}, "model": "m"}))
+        assert json.loads(await ws.recv()) == {"type": "recipe_result", "id": "p1", "ok": True}
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g1", "host": "app.test", "path": "/customers", "fingerprint": fp}))
+        assert json.loads(await ws.recv())["recipe"]["regions"][0]["action"] == "redact"
+        # a new layout (other fingerprint): no recipe, but the store reports that one exists for the page
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g2", "host": "app.test", "path": "/customers", "fingerprint": fp2}))
+        assert json.loads(await ws.recv()) == {"type": "recipe_result", "id": "g2", "recipe": None, "stale": None, "others": 1}
+        # free text in a match, or a path with data in it, is refused
+        bad = {"regions": [{"match": {"text": "Alice"}, "action": "keep"}], "fields": []}
+        await ws.send(json.dumps({"type": "recipe_put", "id": "p2", "host": "app.test", "path": "/customers", "fingerprint": fp2, "recipe": bad, "skeleton": {}, "model": "m"}))
+        assert json.loads(await ws.recv())["error"] == "RecipeStoreError"
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g3", "host": "app.test", "path": "/Alice Smith", "fingerprint": fp}))
+        assert json.loads(await ws.recv())["error"] == "RecipeStoreError"
+        await ws.close()
+        ws2 = await connect(url(br), origin=f"chrome-extension://{EXT}")
+        await ws2.send(json.dumps({"type": "recipe_get", "id": "g4", "host": "app.test", "path": "/customers", "fingerprint": fp}))
+        with pytest.raises(Exception):
+            await ws2.recv()
+    finally:
+        await br.stop()

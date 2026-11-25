@@ -60,8 +60,21 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
         view: renderSkeleton(skel), json, hash, candidates: cands, proposed: [], ticked: new Set(),
         blocked: blockedReason(host), status: "",
       };
-      const existing = s.recipes[store.recipeKey(skel.host, skel.path, hash)];
-      if (existing) { c.recipe = existing; c.status = "A recipe for this exact layout already exists (nothing to send)."; }
+      let existing: Recipe | undefined = s.recipes[store.recipeKey(skel.host, skel.path, hash)];
+      if (existing?.stale) { c.status = `The recipe for this layout is stale (${existing.stale}). Sending builds a new one.`; existing = undefined; }
+      else if (existing) { c.recipe = existing; c.status = "A recipe for this exact layout is stored locally (nothing to send)."; }
+      else if (!c.blocked) {
+        // A teammate may already have built it: the shared store is checked before anything is sent to Gemini.
+        const res = await bridge.recipeRpc({ type: "recipe_get", host: skel.host, path: skel.path, fingerprint: hash }).catch(() => null);
+        if (res?.recipe && !res.stale) {
+          const parsed = parseRecipe(JSON.stringify({ regions: res.recipe.regions, fields: res.recipe.fields }), skel);
+          if (parsed.ok) {
+            existing = { ...parsed.recipe, site: skel.host, pathTemplate: skel.path, fingerprint: hash, model: res.recipe.model, createdAt: res.recipe.createdAt };
+            await store.putRecipe(existing);
+            c.recipe = existing; c.status = "A shared recipe for this exact layout exists in Firestore (nothing to send).";
+          }
+        } else if (res?.others) c.status = "The layout changed since this page's recipe was made, so a new recipe is needed.";
+      }
       setCard(c);
       if (nanoReady && cands.length) {
         const proposed = await proposeWords(nanoEngine, cands);
@@ -96,7 +109,9 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
       const recipe: Recipe = { ...parsed.recipe, site: c.skel.host, pathTemplate: c.skel.path, fingerprint: c.hash, model: r.model, createdAt: Date.now() };
       await store.putRecipe(recipe);
       await store.decide(c.host, "send");
-      setCard({ ...c, recipe, dropped: parsed.dropped, status: `Recipe received from ${r.model} in ${(r.ms / 1000).toFixed(1)}s.` });
+      const shared = await bridge.recipeRpc({ type: "recipe_put", host: c.skel.host, path: c.skel.path, fingerprint: c.hash, recipe: { regions: recipe.regions, fields: recipe.fields }, skeleton: c.verified, model: r.model })
+        .then(() => "saved to the shared store").catch((e) => `not shared (${String(e?.message ?? e).slice(0, 60)})`);
+      setCard({ ...c, recipe, dropped: parsed.dropped, status: `Recipe received from ${r.model} in ${(r.ms / 1000).toFixed(1)}s; ${shared}. Reads of this layout now use it.` });
     } catch (e: any) {
       await store.logEgress({ at: Date.now(), host: c.skel.host, path: c.skel.path, hash: c.hash, bytes: 0, model: models[0], ok: false, note: String(e?.message ?? e).slice(0, 160) });
       setCard({ ...c, status: `Send failed: ${e?.message ?? e}` });

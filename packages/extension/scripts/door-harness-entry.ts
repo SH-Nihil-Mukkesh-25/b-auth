@@ -8,7 +8,7 @@ import { bridge } from "../src/bridge";
 import { requestRecipe } from "../src/cloud-door";
 import {
   buildSkeleton, verifySkeleton, isVerified, rawStrings, parseRecipe, skeletonHash, recipePrompt, tokensOf, isVocab,
-  type VerifiedSkeleton,
+  runBundle, type VerifiedSkeleton, type Recipe, type NanoEngine,
 } from "@bauth/pipeline";
 
 let tokenOverride: "file" | "invalid" = "file";
@@ -60,6 +60,53 @@ async function prepare() {
     const framing = decoded.map((j) => { if (!j) return "?"; const c = structuredClone(j); c.contents[0].parts[0].text = ""; return JSON.stringify(c); });
     const wireHasOnlyPrompt = bodies.every((b) => { try { return JSON.parse(b.body).contents?.[0]?.parts?.[0]?.text === prompt; } catch { return false; } });
     return { requests: bodies.map((b) => ({ url: b.url, status: (b as any).status, bytes: b.body.length })), wireLeaks, framing: framing[0], wireHasOnlyPrompt, model: r.model, ms: r.ms, bytesSent: r.bytesSent, hash: await skeletonHash(skel), skeleton: JSON.stringify(skel), parsed, raw: r.text.slice(0, 4000) };
+  },
+  /**
+   * C2 live: get a real recipe from Gemini for this page, then run the real orchestrator on the same page with it.
+   * This browser has no Gemini Nano, so the judge is a stand-in that flags NOTHING (the worst case: whatever is
+   * protected below is protected by the recipe and the code detectors alone). It records what it was asked.
+   */
+  async read(models: string[], opts: { recipe?: Recipe; spotFlag?: boolean } = {}) {
+    const { ex, skel, v } = await prepare();
+    let recipe = opts.recipe;
+    let model = "given", ms = 0;
+    if (!recipe) {
+      if (!isVerified(v)) return { error: `guard rejected: ${v.reason}` };
+      const r = await requestRecipe(v as VerifiedSkeleton, models);
+      const parsed = parseRecipe(r.text, skel);
+      if (!parsed.ok) return { error: parsed.reason, raw: r.text.slice(0, 2000) };
+      model = r.model; ms = r.ms;
+      recipe = { ...parsed.recipe, site: skel.host, pathTemplate: skel.path, fingerprint: await skeletonHash(skel), model, createdAt: Date.now() };
+    }
+    sent.splice(0);
+    const judged: string[] = [];
+    const nano: NanoEngine = async (prompt) => {
+      const lines = prompt.split("\n\n").slice(1).join("\n\n").split("\n").filter((l) => /^\d+: /.test(l));
+      judged.push(...lines);
+      // spotFlag: pretend Nano finds personal data in every line it sees (to exercise the stale path).
+      const ns = opts.spotFlag ? lines.map((l) => +l.split(":")[0]) : [];
+      return JSON.stringify({ drop: [], injection: [], secret: [], pii: ns });
+    };
+    const handles = new Map<string, string>();
+    let staleReason = "";
+    const tab = { tabId: 1, url: ex.url, title: ex.title, host: location.host };
+    const t0 = performance.now();
+    const res = await runBundle({ code: "a#1", tabs: [tab], createdAt: 0, expiresAt: Date.now() + 6e5, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false }, "", {
+      nano, inputQuota: 9000, maxChars: 100000, judgeBudgetChars: 100000,
+      capture: async () => ({ lines: ex.lines, parts: ex.parts, tree: ex.tree, url: ex.url }),
+      stash: (h) => h.forEach((val, k) => handles.set(k, val)),
+      recipes: {
+        lookup: async () => ({ recipe: recipe!, fingerprint: recipe!.fingerprint, extraVocab: [] }),
+        markStale: async (_r, why) => { staleReason = why; },
+        spotcheckRate: 0.05,
+      },
+    });
+    return {
+      model, recipeMs: ms, readMs: Math.round(performance.now() - t0), recipe, staleReason,
+      cloudRequestsDuringRead: sent.length,
+      markdown: res.sites[0].markdown, receipt: res.sites[0].receipt, handleNames: [...handles.keys()],
+      linesTotal: ex.lines.length, linesJudgedByNano: judged.length,
+    };
   },
   async withInvalidToken(model: string) {
     tokenOverride = "invalid";

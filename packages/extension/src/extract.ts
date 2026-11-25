@@ -10,6 +10,8 @@ export interface ExtractResult {
   url: string;
   title: string;
   lines: string[];
+  /** Per line: [node id, text piece] pairs linking the line to `tree` (for recipes). Local only. */
+  parts: [number, string][][];
   hiddenFrames: string[]; // urls of iframes that are not visible; their content must be ignored
   /** Visible structure for the skeleton builder. Contains real values: never sent anywhere as is. */
   tree: TreeNode;
@@ -19,7 +21,7 @@ export interface ExtractResult {
   stats: { nodes: number; hiddenSubtrees: number; hiddenText: number };
 }
 
-export interface TreeNode { t: string; r?: string; c?: string; a?: string; x?: string[]; k?: TreeNode[] }
+export interface TreeNode { t: string; r?: string; c?: string; a?: string; x?: string[]; k?: TreeNode[]; i?: number }
 
 export function pageExtractor(): ExtractResult {
   const MAX_NODES = 80000, MAX_CHARS = 400000, MAX_LINE = 600;
@@ -31,7 +33,9 @@ export function pageExtractor(): ExtractResult {
   const FRAMES = new Set(["iframe", "frame"]);
 
   const lines: string[] = [];
-  const root: TreeNode = { t: "body", k: [] };
+  const parts: [number, string][][] = [];
+  let curParts: [number, string][] = [];
+  const root: TreeNode = { t: "body", k: [], i: 0 };
   let curNode: TreeNode = root;
   const hiddenFrames: string[] = [];
   let cur = "", prefix = "", chars = 0, nodes = 0, truncated = false, inRow = 0, inPre = 0;
@@ -43,12 +47,15 @@ export function pageExtractor(): ExtractResult {
   const flush = () => {
     const t = cur.replace(/[\s ]+/g, " ").replace(/(\s*\|)+\s*$/, "").trim();
     cur = "";
+    const ps = curParts;
+    curParts = [];
     const p = prefix;
     prefix = "";
     if (!t) return;
     const line = p + (t.length > MAX_LINE ? t.slice(0, MAX_LINE) + "…" : t);
     if (lines.length && lines[lines.length - 1] === line) return;
     lines.push(line);
+    parts.push(ps);
     chars += line.length;
   };
   const boundary = () => {
@@ -145,11 +152,18 @@ export function pageExtractor(): ExtractResult {
       const text = (node as Text).nodeValue ?? "";
       if (!text.trim()) { if (text) cur += " "; return; }
       if (!textVisible(node as Text)) { hiddenText++; return; }
-      (curNode.x ??= []).push(text.replace(/[\s ]+/g, " ").trim());
+      const norm = text.replace(/[\s ]+/g, " ").trim();
+      (curNode.x ??= []).push(norm);
+      const id = curNode.i ?? 0;
       if (inPre > 0 && text.includes("\n")) {
-        const parts = text.split("\n");
-        parts.forEach((p, i) => { cur += p; if (i < parts.length - 1) flush(); });
-      } else cur += text;
+        const pieces = text.split("\n");
+        pieces.forEach((p, i) => {
+          const pn = p.replace(/[\s ]+/g, " ").trim();
+          if (pn) curParts.push([id, pn]);
+          cur += p;
+          if (i < pieces.length - 1) flush();
+        });
+      } else { cur += text; curParts.push([id, norm]); }
       return;
     }
     if (node.nodeType !== 1) return; // comments etc. are never read
@@ -170,7 +184,7 @@ export function pageExtractor(): ExtractResult {
     const op = parseFloat(cs.opacity);
     const nextAcc = acc * (Number.isNaN(op) ? 1 : op);
     if (elementHidden(el, cs, nextAcc)) { hiddenSubtrees++; return; }
-    const tn: TreeNode = { t: name };
+    const tn: TreeNode = { t: name, i: nodes };
     const role = el.getAttribute("role");
     if (role) tn.r = role;
     const cls = el.getAttribute("class");
@@ -220,6 +234,7 @@ export function pageExtractor(): ExtractResult {
     url: location.href,
     title: document.title,
     lines,
+    parts,
     hiddenFrames,
     tree: root,
     truncated,

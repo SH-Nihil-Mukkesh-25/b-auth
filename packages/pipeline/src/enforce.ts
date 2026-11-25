@@ -43,8 +43,11 @@ export function enforce(segs: Segment[], labels: Map<number, Label>, host: strin
       redacted++; pos = x.end;
     }
     t += s.text.slice(pos);
-    if (!hits.length && (lab.risk === "PII" || lab.risk === "SECRET")) {
-      redacted++; t = `[redacted:${lab.piiType ?? lab.risk.toLowerCase()}]`;
+    // Nano can only add protection: a line it flags is withheld whole, even when detectors already caught part of
+    // it (a row with an email AND a name must not leak the name). Detector secrets in it are still stashed.
+    if (lab.risk === "PII" || lab.risk === "SECRET") {
+      if (!hits.length) redacted++;
+      t = `[redacted:${lab.piiType ?? lab.risk.toLowerCase()}]`;
     }
     shared++; out.push(t);
   }

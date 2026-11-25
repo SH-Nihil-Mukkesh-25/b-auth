@@ -1,0 +1,222 @@
+/**
+ * Recipe engine (CLOUD_RECIPE_PLAN §3.2, §3.3). Runs locally on a read. A recipe can only ADD protection:
+ *
+ *   drop / redact / handle / untrusted   always apply
+ *   keep                                  only means "structured app data: may skip the on-device relevance pass".
+ *                                         Detectors, the injection check and enforce() still run on every line,
+ *                                         and free text (long pieces) always goes to Nano.
+ *
+ * Lines from the live-DOM extractor are linked back to structure through "parts" (node id + text piece), so a
+ * rule such as { header: "name" } -> redact replaces exactly the Name cell of a table row, not the whole row.
+ */
+import type { RawNode, GuardOptions } from "./egress";
+import { classTokens, tokensOf, vocabOf, fullText, LABEL_TAGS, LABEL_ROLES, ROLES } from "./egress";
+import type { RecipeBody } from "./recipe";
+
+/** [node id, visible text piece] in document order, one list per extracted line. */
+export type LinePart = [number, string];
+
+export interface NodeCtx {
+  tags: Set<string>;
+  roles: Set<string>;
+  classes: Set<string>;
+  header?: string; // column header of the table cell this node is in
+  label?: string; // field label this node is the value of (label/dt sibling, aria-label, heading section)
+  isLabel?: boolean; // the node is label text itself (a th, a label, a heading): header/label rules do not apply
+}
+
+const CELL_TAGS = new Set(["td", "th"]);
+const CELL_ROLES = new Set(["cell", "gridcell", "columnheader", "rowheader"]);
+const isRow = (n: RawNode) => n.t === "tr" || n.r?.toLowerCase() === "row";
+const isTable = (n: RawNode) => n.t === "table" || ["table", "grid", "treegrid"].includes(n.r?.toLowerCase() ?? "");
+const isCell = (n: RawNode) => CELL_TAGS.has(n.t) || CELL_ROLES.has(n.r?.toLowerCase() ?? "");
+const isHeaderCell = (n: RawNode) => n.t === "th" || n.r?.toLowerCase() === "columnheader";
+const isLabelEl = (n: RawNode) => LABEL_TAGS.has(n.t) || LABEL_ROLES.has(n.r?.toLowerCase() ?? "");
+
+/** Same normalisation the skeleton uses for labels, so recipe terms and read-time terms compare equal. */
+function normLabel(text: string, vocab: ReadonlySet<string>): string | undefined {
+  const toks = tokensOf(text);
+  if (!toks.length) return undefined;
+  return toks.every((t) => vocab.has(t)) ? toks.join(" ") : undefined; // withheld labels can never be matched
+}
+
+function rowsOf(table: RawNode): RawNode[] {
+  const out: RawNode[] = [];
+  const walk = (n: RawNode) => {
+    for (const c of n.k ?? []) {
+      if (isTable(c)) continue; // nested tables have their own headers
+      if (isRow(c)) out.push(c);
+      else walk(c);
+    }
+  };
+  walk(table);
+  return out;
+}
+const cellsOf = (row: RawNode) => (row.k ?? []).filter(isCell);
+
+/** Structural context for every node id in the captured tree. Local only (the tree contains real values). */
+export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, NodeCtx> {
+  const vocab = vocabOf(opts);
+  const out = new Map<number, NodeCtx>();
+  const headersFor = new Map<RawNode, (string | undefined)[]>();
+
+  const visit = (n: RawNode, parent: NodeCtx, inherited: { header?: string; label?: string; isLabel?: boolean }) => {
+    const ctx: NodeCtx = {
+      tags: new Set(parent.tags).add(n.t),
+      roles: new Set(parent.roles),
+      classes: new Set(parent.classes),
+      header: inherited.header,
+      label: inherited.label,
+      isLabel: inherited.isLabel,
+    };
+    const role = n.r?.trim().toLowerCase();
+    if (role && ROLES.has(role)) ctx.roles.add(role);
+    if (n.c) for (const t of classTokens(n.c)) if (vocab.has(t)) ctx.classes.add(t);
+    if (isLabelEl(n)) ctx.isLabel = true;
+    else if (n.a) { const l = normLabel(n.a, vocab); ctx.label = l; ctx.header = undefined; }
+    if (n.i !== undefined) out.set(n.i, ctx);
+
+    if (isTable(n)) {
+      const rows = rowsOf(n);
+      const head = rows.find((r) => { const cs = cellsOf(r); return cs.length > 0 && cs.every(isHeaderCell); });
+      headersFor.set(n, head ? cellsOf(head).map((c) => normLabel(fullText(c), vocab)) : []);
+      currentTable.push(n);
+      try { visitKids(n, ctx); } finally { currentTable.pop(); }
+      return;
+    }
+    visitKids(n, ctx);
+  };
+
+  const visitKids = (n: RawNode, ctx: NodeCtx) => {
+
+    const kids = n.k ?? [];
+    if (isRow(n)) {
+      // Header list of the nearest table: found by walking the recorded tables (rows are always inside one).
+      const headers = currentTable.length ? headersFor.get(currentTable[currentTable.length - 1]) ?? [] : [];
+      let col = 0;
+      for (const c of kids) {
+        if (isCell(c)) {
+          visit(c, ctx, { header: isHeaderCell(c) ? undefined : headers[col], label: ctx.label, isLabel: ctx.isLabel || isHeaderCell(c) });
+          col++;
+        } else visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel });
+      }
+      return;
+    }
+    // Siblings that follow a label element (dt -> dd, label -> value, heading -> section) are its values.
+    let pending: string | undefined;
+    for (const c of kids) {
+      if (isLabelEl(c) && !isCell(c)) {
+        pending = normLabel(fullText(c), vocab);
+        visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel });
+      } else visit(c, ctx, { header: ctx.header, label: pending ?? ctx.label, isLabel: ctx.isLabel });
+    }
+  };
+  const currentTable: RawNode[] = [];
+  const root: NodeCtx = { tags: new Set(), roles: new Set(), classes: new Set() };
+  visit(tree, root, {});
+  return out;
+}
+
+// ---------- applying a recipe ----------
+type Region = RecipeBody["regions"][number];
+const STRENGTH = { keep: 0, untrusted: 1, redact: 2, handle: 3, drop: 4 } as const;
+/** Containers too broad for "keep": a rule like { tag: "body" } -> keep would skip Nano for the whole page. */
+const BROAD = new Set(["html", "body", "main", "div", "span", "section", "article", "x-custom", "p", "ul", "ol", "table", "tbody", "form"]);
+export const FREE_TEXT_CHARS = 120;
+
+export function regionMatches(r: Region, ctx: NodeCtx): boolean {
+  const m = r.match;
+  if (m.tag && !ctx.tags.has(m.tag)) return false;
+  if (m.role && !ctx.roles.has(m.role)) return false;
+  if (m.classToken && !ctx.classes.has(m.classToken)) return false;
+  // In the skeleton a column header and a field label are the same thing (a label word on a th/label/dt node), and
+  // Gemini uses either key for either (seen live: { label: "name" } for a table column). Both name the value.
+  for (const term of [m.header, m.label]) {
+    if (term && (ctx.isLabel || (ctx.header !== term && ctx.label !== term))) return false;
+  }
+  return true;
+}
+const keepTooBroad = (r: Region) => r.action === "keep" && !r.match.header && !r.match.label && !r.match.classToken && !r.match.role && (!r.match.tag || BROAD.has(r.match.tag));
+
+export type LineClass = "dropped" | "structured" | "untrusted" | "nano";
+export interface AppliedLine { n: number; text: string; cls: LineClass; keepPieces: number }
+export interface ApplyResult {
+  lines: AppliedLine[];
+  handles: Map<string, string>;
+  redacted: number;
+  counts: Record<LineClass, number>;
+  ignoredRules: number;
+}
+
+/**
+ * Apply a recipe to extracted lines. parts[i] links line i to node ids (null for lines without structure, e.g.
+ * embedded frames: those always go to Nano). Unmatched pieces mean the line is not fully understood: it goes to Nano.
+ */
+export function applyRecipe(
+  lines: string[], parts: (LinePart[] | null)[], ctxs: Map<number, NodeCtx>, recipe: RecipeBody, host: string,
+): ApplyResult {
+  const regions = recipe.regions.filter((r) => !keepTooBroad(r));
+  const ignoredRules = recipe.regions.length - regions.length;
+  const h = host.replace(/[^a-z0-9]+/gi, "_").toLowerCase();
+  const handles = new Map<string, string>();
+  const counters: Record<string, number> = {};
+  const counts: Record<LineClass, number> = { dropped: 0, structured: 0, untrusted: 0, nano: 0 };
+  let redacted = 0;
+  const out: AppliedLine[] = [];
+
+  lines.forEach((line, idx) => {
+    const n = idx + 1;
+    const ps = parts[idx];
+    if (!ps?.length) { counts.nano++; out.push({ n, text: line, cls: "nano", keepPieces: 0 }); return; }
+    let text = line, cursor = 0, allCovered = true, untrusted = false, keepPieces = 0, allDropped = true, longKeep = false;
+    let wholeLine: string | null = null;
+    for (const [id, piece] of ps) {
+      const ctx = ctxs.get(id);
+      const hits = ctx ? regions.filter((r) => regionMatches(r, ctx)) : [];
+      if (!hits.length) { allCovered = false; allDropped = false; continue; }
+      const top = hits.reduce((a, b) => (STRENGTH[b.action] > STRENGTH[a.action] ? b : a));
+      if (hits.some((r) => r.action === "untrusted")) untrusted = true;
+      if (top.action !== "drop") allDropped = false;
+      if (top.action === "keep" || top.action === "untrusted") {
+        if (top.action === "keep") { keepPieces++; if (piece.length > FREE_TEXT_CHARS) longKeep = true; }
+        continue;
+      }
+      let repl = "";
+      if (top.action === "redact") { repl = `[redacted:${top.kind ?? "pii.other"}]`; redacted++; }
+      else if (top.action === "handle") {
+        const slug = (top.match.header ?? top.match.label ?? top.kind ?? "secret").replace(/[^a-z0-9]+/g, "_");
+        const k = `${h}_${slug}`;
+        counters[k] = (counters[k] ?? 0) + 1;
+        const name = `${k}_${counters[k]}`;
+        handles.set(name, piece);
+        repl = `{{secret:${name}}}`; redacted++;
+      }
+      const at = text.indexOf(piece, cursor);
+      if (at < 0) {
+        // The piece could not be located in the line (whitespace/truncation differences): protect the whole line.
+        if (top.action === "drop") allCovered = false;
+        else wholeLine = repl;
+        continue;
+      }
+      text = text.slice(0, at) + repl + text.slice(at + piece.length);
+      cursor = at + repl.length;
+    }
+    if (wholeLine !== null) text = wholeLine;
+    if (allDropped) { counts.dropped++; out.push({ n, text: "", cls: "dropped", keepPieces: 0 }); return; }
+    text = text.replace(/(\s*\|\s*){2,}/g, " | ").replace(/^\s*\|\s*|\s*\|\s*$/g, "").trim();
+    if (!text) { counts.dropped++; out.push({ n, text: "", cls: "dropped", keepPieces: 0 }); return; }
+    const cls: LineClass = untrusted ? "untrusted" : allCovered && !longKeep ? "structured" : "nano";
+    counts[cls]++;
+    out.push({ n, text, cls, keepPieces });
+  });
+  return { lines: out, handles, redacted, counts, ignoredRules };
+}
+
+/** Spot-check sample (§3.3 step 5): rate of the structured lines that contain kept data, at least `min`. */
+export function spotSample(lines: AppliedLine[], rate: number, min = 3, rand: () => number = Math.random): AppliedLine[] {
+  const pool = lines.filter((l) => l.cls === "structured" && l.keepPieces > 0);
+  const k = Math.min(pool.length, Math.max(min, Math.ceil(pool.length * rate)));
+  const a = [...pool];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a.slice(0, k);
+}

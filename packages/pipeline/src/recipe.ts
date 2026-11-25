@@ -38,6 +38,8 @@ export interface Recipe extends RecipeBody {
   fingerprint: string; // sha256 of the skeleton
   model: string;
   createdAt: number;
+  /** Set when a spot check found personal data or a secret in what the recipe kept; a stale recipe is never applied. */
+  stale?: string;
 }
 
 /** JSON schema handed to Gemini as responseSchema (OpenAPI subset accepted by Firebase AI Logic). */

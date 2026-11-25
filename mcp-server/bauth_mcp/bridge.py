@@ -12,6 +12,7 @@ from .logutil import get_logger
 from .registry import Bundle, BauthError, Registry
 from .appcheck import mint_app_check_token
 from .policy import get_policy
+from . import recipe_store
 from .secrets_out import write_env_local
 
 log = get_logger()
@@ -33,6 +34,7 @@ class Bridge:
         self.write_pairing_file = False
         self.mint = mint_app_check_token  # replaced in tests
         self.policy_fn = get_policy  # replaced in tests
+        self.recipes = recipe_store  # replaced in tests
 
     @property
     def paired(self) -> bool:
@@ -113,10 +115,34 @@ class Bridge:
         if self.ws:
             await self.ws.send(json.dumps(reply))
 
+    async def _recipe(self, msg: dict[str, Any]) -> None:
+        """Shared recipes in Firestore (C3), on the paired socket only. Errors are reported, never fatal."""
+        t, rid = msg.get("type"), str(msg.get("id", ""))
+        loop = asyncio.get_running_loop()
+        reply: dict[str, Any] = {"type": "recipe_result", "id": rid}
+        try:
+            host, path, fp = str(msg.get("host", "")), str(msg.get("path", "")), str(msg.get("fingerprint", ""))
+            if t == "recipe_get":
+                reply.update(await loop.run_in_executor(None, self.recipes.get, host, path, fp))
+            elif t == "recipe_put":
+                await loop.run_in_executor(None, self.recipes.put, host, path, fp, msg.get("recipe") or {}, msg.get("skeleton"), str(msg.get("model", "")))
+                reply["ok"] = True
+            elif t == "recipe_stale":
+                await loop.run_in_executor(None, self.recipes.mark_stale, host, path, fp, str(msg.get("reason", "")))
+                reply["ok"] = True
+        except Exception as e:
+            log.warning("recipe store %s failed: %s", t, type(e).__name__)
+            reply["error"] = type(e).__name__
+        if self.ws:
+            await self.ws.send(json.dumps(reply))
+
     async def _on_message(self, msg: dict[str, Any]):
         t = msg.get("type")
         if t == "appcheck_request":
             await self._appcheck(msg)
+            return
+        if t in ("recipe_get", "recipe_put", "recipe_stale"):
+            await self._recipe(msg)
             return
         if t == "bundle_upsert":
             self.registry.upsert(Bundle(**msg["bundle"]))

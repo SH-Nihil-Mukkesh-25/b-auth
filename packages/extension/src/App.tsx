@@ -4,6 +4,7 @@ import { runBundle, rescan } from "@bauth/pipeline";
 import { bridge } from "./bridge";
 import { CloudRecipes } from "./CloudRecipes";
 import { captureTab } from "./capture";
+import { lookupRecipe, markStale } from "./recipe-lookup";
 import { nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
 
 const EXPIRY: [string, number | "once"][] = [["Once", "once"], ["5 min", 5], ["15 min", 15], ["1 h", 60]];
@@ -69,6 +70,11 @@ export function App() {
         capture: captureTab,
         log: (m) => { console.log("[bauth]", m); setLive(`${req.code}: ${m}`); },
         stash: (h) => h.forEach((v, k) => handles.set(k, v)),
+        recipes: {
+          lookup: (tab, cap) => lookupRecipe(tab, cap, bridge.policy?.values ?? null),
+          markStale,
+          spotcheckRate: bridge.policy?.values.spotcheck_rate ?? 0.05,
+        },
       });
       const used = { ...b, readsUsed: b.readsUsed + 1 };
       setBundles((bs) => bs.map((x) => (x.code === b.code ? used : x)));
@@ -198,6 +204,7 @@ export function App() {
             <details key={s.host}>
               <summary>{s.host} — shared {s.receipt.shared} · redacted {s.receipt.redacted} · withheld {s.receipt.withheld}</summary>
               <div>{s.receipt.steps.map((x, i) => <span key={i} className="chip">{x.step}: {x.engine}</span>)}</div>
+              {s.receipt.notes.map((n, i) => <p key={i} className="muted">{n}</p>)}
               {[...handles.keys()].filter((h) => s.markdown.includes(`{{secret:${h}}}`)).map((h) => (
                 <button key={h} onClick={() => toEnv(h)}>Write {h} to .env.local</button>
               ))}
