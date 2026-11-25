@@ -1,0 +1,46 @@
+{
+  "parameters": {
+    "allow_cloud_recipes": {
+      "defaultValue": {
+        "value": "ask"
+      },
+      "description": "off | ask | on. Whether site-layout skeletons may be sent to cloud Gemini to build recipes. 'ask' shows the exact payload and waits for a click.",
+      "valueType": "STRING"
+    },
+    "never_send_hosts": {
+      "defaultValue": {
+        "value": "[\"mail.google.com\", \"accounts.google.com\"]"
+      },
+      "description": "JSON array of hosts whose skeleton is never sent, not even the site name or path template.",
+      "valueType": "JSON"
+    },
+    "vocab_allowlist": {
+      "defaultValue": {
+        "value": "[]"
+      },
+      "description": "JSON array of extra reviewed interface words allowed in label positions (organisation additions to vocab.json).",
+      "valueType": "JSON"
+    },
+    "spotcheck_rate": {
+      "defaultValue": {
+        "value": "0.05"
+      },
+      "description": "Fraction of recipe 'keep' lines that Nano re-judges on each read (minimum 3 lines).",
+      "valueType": "NUMBER"
+    },
+    "recipe_model": {
+      "defaultValue": {
+        "value": "gemini-3.8-flash"
+      },
+      "description": "Cloud model for recipe generation (skeletons only). Verified working with App Check on 2026-11-25.",
+      "valueType": "STRING"
+    },
+    "recipe_model_fallback": {
+      "defaultValue": {
+        "value": "gemini-3.5-flash-lite"
+      },
+      "description": "Used when recipe_model returns 429/500.",
+      "valueType": "STRING"
+    }
+  }
+}

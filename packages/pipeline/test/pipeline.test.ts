@@ -34,14 +34,14 @@ describe("regressions from the Gmail run", () => {
   const lines = ["Payment Details", "Inbox", "Sender", "11:41 PM", "to me", "Received Payment", "username : demo", "password : j3dnuh32d", "contact number : 38478374873847"];
   it("redacts personal data in the tab title", async () => {
     const res = await runBundle(b, "details", {
-      nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }), allowCloud: false,
+      nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }),
       inputQuota: 9000, maxChars: 100000, capture: async () => ({ lines, url: "http://x.test/a" }), stash: () => {},
     });
     expect(res.sites[0].title).not.toMatch(/me@example\.com/);
   });
   it("ignores a mass drop from the model (vague purpose) but keeps risk labels", async () => {
     const res = await runBundle(b, "what are the details on this page", {
-      nano: async () => JSON.stringify({ drop: [1, 2, 3, 4, 5, 6, 7, 8], injection: [], secret: [8], pii: [9] }), allowCloud: false,
+      nano: async () => JSON.stringify({ drop: [1, 2, 3, 4, 5, 6, 7, 8], injection: [], secret: [8], pii: [9] }),
       inputQuota: 9000, maxChars: 100000, capture: async () => ({ lines, url: "http://x.test/a" }), stash: () => {},
     });
     const md = res.sites[0].markdown;
@@ -85,7 +85,7 @@ describe("select + frames", () => {
     const b = { code: "a#1", tabs: [{ tabId: 1, url: "http://x.test/a", title: "A", host: "x.test" }],
       createdAt: 0, expiresAt: 1, mode: "timed" as const, maxReads: 3, readsUsed: 0, revoked: false };
     const res = await runBundle(b, "row 7", {
-      nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }), allowCloud: false,
+      nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }),
       inputQuota: 9000, maxChars: 100000, judgeBudgetChars: 3000,
       capture: async () => ({ lines, url: "http://x.test/a" }), stash: () => {},
     });
@@ -115,31 +115,15 @@ describe("detect+enforce", () => {
 describe("orchestrator", () => {
   const bundle = { code: "a#1", tabs: [{ tabId: 1, url: "http://x.test/a", title: "A", host: "x.test" }],
     createdAt: 0, expiresAt: 1, mode: "timed" as const, maxReads: 3, readsUsed: 0, revoked: false };
-  it("fails closed with no cloud call when Nano is unavailable", async () => {
-    const cloud = vi.fn();
+  it("fails closed when Nano is unavailable", async () => {
     await expect(runBundle(bundle, "", {
-      nano: async () => { throw new NanoUnavailable(); }, cloud, allowCloud: true, inputQuota: 9000, maxChars: 10,
+      nano: async () => { throw new NanoUnavailable(); }, inputQuota: 9000, maxChars: 10,
       capture: async () => ({ html, url: "http://x.test/a" }), stash: () => {},
     })).rejects.toThrow(/Nano/);
-    expect(cloud).not.toHaveBeenCalled();
-  });
-  it("a failing cloud merge does not fail the read and cloud only sees cleaned text", async () => {
-    const two = { ...bundle, tabs: [...bundle.tabs, { tabId: 2, url: "http://y.test/b", title: "B", host: "y.test" }] };
-    const seen: string[] = [];
-    const cloud = async (p: string) => { seen.push(p); throw new Error("403 Permission denied"); };
-    const res = await runBundle(two, "", {
-      nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }), cloud, allowCloud: true,
-      inputQuota: 9000, maxChars: 100000,
-      capture: async (id) => ({ html: html, url: id === 1 ? "http://x.test/a" : "http://y.test/b" }), stash: () => {},
-    });
-    expect(res.sites).toHaveLength(2);
-    expect(res.merged).toBeUndefined();
-    expect(res.sites[0].receipt.notes.join()).toMatch(/cloud merge skipped/);
-    expect(seen.join()).not.toMatch(/jane\.doe@example\.com|sk_test_4eC39|4242 4242/);
   });
   it("rejects moved tab", async () => {
     await expect(runBundle(bundle, "", {
-      nano: async () => "{}", allowCloud: false, inputQuota: 9000, maxChars: 1000,
+      nano: async () => "{}", inputQuota: 9000, maxChars: 1000,
       capture: async () => ({ html, url: "http://x.test/other" }), stash: () => {},
     })).rejects.toThrow(/TAB_MOVED/);
   });

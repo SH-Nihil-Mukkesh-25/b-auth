@@ -4,12 +4,9 @@ import { chunkSegments } from "./chunk";
 import { selectForJudging } from "./select";
 import { judgeChunk, type NanoEngine, type Label } from "./judge";
 import { enforce, rescan, type CleanedText } from "./enforce";
-import { cloudCondense, cloudMerge, type CloudEngine } from "./cloud";
 
 export interface Deps {
   nano: NanoEngine;
-  cloud?: CloudEngine;
-  allowCloud: boolean;
   inputQuota: number;
   maxChars: number;
   /** Either visible-text lines from the live-DOM extractor (preferred) or raw html (fallback/tests). */
@@ -20,10 +17,9 @@ export interface Deps {
   log?: (msg: string) => void;
 }
 
-/** T2.7 Orchestrator. Any Nano failure rejects the whole read before any cloud call. */
+/** T2.7 Orchestrator. Any Nano failure rejects the whole read. No cloud model is ever called here (plan v3). */
 export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Promise<CaptureResult> {
   const sites: SiteResult[] = [];
-  const cleaned: { host: string; text: CleanedText }[] = [];
   for (const tab of b.tabs) {
     const L = d.log ?? (() => {});
     L(`${tab.host}${tab.url.slice(tab.url.indexOf("/", 8))}: capturing`);
@@ -57,34 +53,11 @@ export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Prom
       { step: "enforce", engine: "Code" },
     ];
     if (text.length > d.maxChars) {
-      let condensed = false;
-      if (d.allowCloud && d.cloud) {
-        try {
-          text = await cloudCondense(d.cloud, text, d.maxChars);
-          steps.push({ step: "condense", engine: "Cloud" });
-          condensed = true;
-        } catch (e) {
-          r.receipt.notes.push(`cloud condense failed: ${(e as Error).message}`);
-        }
-      }
-      if (!condensed && text.length > d.maxChars) {
-        text = (text.slice(0, d.maxChars) + "\n[truncated]") as CleanedText;
-        r.receipt.notes.push("truncated");
-      }
+      text = (text.slice(0, d.maxChars) + "\n[truncated]") as CleanedText;
+      r.receipt.notes.push("truncated");
     }
-    cleaned.push({ host: tab.host, text });
     // Tab titles carry personal data too (e.g. "Inbox - you@mail.com"), so they get the same code-level redaction.
     sites.push({ host: tab.host, title: rescan(tab.title), markdown: text, receipt: { host: tab.host, ...r.receipt, steps } });
   }
-  let merged: string | undefined;
-  if (d.allowCloud && d.cloud && sites.length > 1) {
-    try {
-      (d.log ?? (() => {}))("cloud merge (cleaned text only)");
-      merged = await cloudMerge(d.cloud, cleaned);
-    } catch (e) {
-      // The cloud is optional: per-site cleaned results are already safe to return.
-      sites.forEach((s) => s.receipt.notes.push(`cloud merge skipped: ${(e as Error).message.slice(0, 120)}`));
-    }
-  }
-  return { code: b.code, sites, merged };
+  return { code: b.code, sites };
 }

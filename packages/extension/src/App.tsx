@@ -3,7 +3,7 @@ import type { AccessBundle, CaptureResult, SiteResult } from "@bauth/shared";
 import { runBundle, rescan } from "@bauth/pipeline";
 import { BridgeClient } from "./bridge";
 import { captureTab } from "./capture";
-import { cloudEngine, nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
+import { nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
 
 const bridge = new BridgeClient();
 const EXPIRY: [string, number | "once"][] = [["Once", "once"], ["5 min", 5], ["15 min", 15], ["1 h", 60]];
@@ -26,7 +26,6 @@ export function App() {
   const [custom, setCustom] = useState("");
   const [maxReads, setMaxReads] = useState(3);
   const [purpose, setPurpose] = useState("");
-  const [allowCloud, setAllowCloud] = useState(true);
   const [bundles, setBundles] = useState<AccessBundle[]>([]);
   const [receipts, setReceipts] = useState<{ code: string; sites: SiteResult[]; merged?: string; at: number }[]>([]);
   const [live, setLive] = useState<string>("");
@@ -35,8 +34,6 @@ export function App() {
   const counter = useRef(1);
   const bundlesRef = useRef<AccessBundle[]>([]);
   bundlesRef.current = bundles;
-  const allowCloudRef = useRef(allowCloud);
-  allowCloudRef.current = allowCloud;
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -66,7 +63,7 @@ export function App() {
     try {
       if (!b) throw new Error("UNKNOWN_CODE");
       result = await runBundle(b, req.purpose || b.purpose || "", {
-        nano: nanoEngine, cloud: cloudEngine, allowCloud: allowCloudRef.current && !!cloudEngine,
+        nano: nanoEngine,
         inputQuota: nano.quota ?? 9000, maxChars: 12000,
         capture: captureTab,
         log: (m) => { console.log("[bauth]", m); setLive(`${req.code}: ${m}`); },
@@ -174,10 +171,6 @@ export function App() {
           <span><button onClick={() => setMaxReads(Math.max(1, maxReads - 1))}>−</button> {expiry === "once" ? 1 : maxReads} <button onClick={() => setMaxReads(maxReads + 1)}>+</button></span>
         </label>
         <input placeholder="Purpose (optional)" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
-        <label className="row">Allow cloud condense
-          <input type="checkbox" checked={allowCloud && !!cloudEngine} disabled={!cloudEngine} onChange={(e) => setAllowCloud(e.target.checked)} />
-        </label>
-        {!cloudEngine && <p className="muted">Cloud off: Firebase config not set.</p>}
         <button className="primary" disabled={!sel.size || !paired} onClick={create}>Create access code</button>
       </section>
 
