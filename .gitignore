@@ -23,3 +23,6 @@ apps/demo-dashboard/public/extractor.*.js
 # editor / OS
 .DS_Store
 Thumbs.db
+apps/demo-dashboard/public/skel-harness.js
+apps/demo-dashboard/public/door-harness.js
+apps/demo-dashboard/public/.appcheck-test-token.json

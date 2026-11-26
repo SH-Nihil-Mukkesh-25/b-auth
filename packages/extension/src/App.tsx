@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { AccessBundle, CaptureResult, SiteResult } from "@bauth/shared";
 import { runBundle, rescan } from "@bauth/pipeline";
-import { BridgeClient } from "./bridge";
+import { bridge } from "./bridge";
+import { CloudRecipes } from "./CloudRecipes";
 import { captureTab } from "./capture";
-import { cloudEngine, nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
+import { lookupRecipe, markStale } from "./recipe-lookup";
+import { nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
 
-const bridge = new BridgeClient();
 const EXPIRY: [string, number | "once"][] = [["Once", "once"], ["5 min", 5], ["15 min", 15], ["1 h", 60]];
 const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 
@@ -26,17 +27,15 @@ export function App() {
   const [custom, setCustom] = useState("");
   const [maxReads, setMaxReads] = useState(3);
   const [purpose, setPurpose] = useState("");
-  const [allowCloud, setAllowCloud] = useState(true);
   const [bundles, setBundles] = useState<AccessBundle[]>([]);
-  const [receipts, setReceipts] = useState<{ code: string; sites: SiteResult[]; merged?: string; at: number }[]>([]);
+  const [receipts, setReceipts] = useState<{ code: string; sites: SiteResult[]; merged?: string; at: number; pii?: [string, string][] }[]>([]);
   const [live, setLive] = useState<string>("");
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState("");
+  const [readTabIds, setReadTabIds] = useState<number[]>([]);
   const counter = useRef(1);
   const bundlesRef = useRef<AccessBundle[]>([]);
   bundlesRef.current = bundles;
-  const allowCloudRef = useRef(allowCloud);
-  allowCloudRef.current = allowCloud;
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -63,18 +62,27 @@ export function App() {
     const b = bundlesRef.current.find((x) => x.code.toLowerCase() === req.code.toLowerCase());
     setLive(`Reading ${b?.tabs.length ?? 0} tab(s) for ${req.code}…`);
     let result: CaptureResult;
+    let piiVals = new Map<string, string>(); // placeholder -> real value, memory only, shown only in this panel
     try {
       if (!b) throw new Error("UNKNOWN_CODE");
       result = await runBundle(b, req.purpose || b.purpose || "", {
-        nano: nanoEngine, cloud: cloudEngine, allowCloud: allowCloudRef.current && !!cloudEngine,
+        nano: nanoEngine,
         inputQuota: nano.quota ?? 9000, maxChars: 12000,
         capture: captureTab,
         log: (m) => { console.log("[bauth]", m); setLive(`${req.code}: ${m}`); },
         stash: (h) => h.forEach((v, k) => handles.set(k, v)),
+        piiMode: bridge.policy?.values.pii_mode ?? "tokenize",
+        stashPii: (m) => { piiVals = new Map(m); },
+        recipes: {
+          lookup: (tab, cap) => lookupRecipe(tab, cap, bridge.policy?.values ?? null),
+          markStale,
+          spotcheckRate: bridge.policy?.values.spotcheck_rate ?? 0.05,
+        },
       });
       const used = { ...b, readsUsed: b.readsUsed + 1 };
       setBundles((bs) => bs.map((x) => (x.code === b.code ? used : x)));
-      setReceipts((r) => [{ code: b.code, sites: result.sites, merged: result.merged, at: Date.now() }, ...r]);
+      setReceipts((r) => [{ code: b.code, sites: result.sites, merged: result.merged, at: Date.now(), pii: [...piiVals] }, ...r]);
+      setReadTabIds(b.tabs.map((t) => t.tabId));
     } catch (e: any) {
       result = { code: req.code, sites: [], error: e?.code === "NANO_UNAVAILABLE" || /Nano/.test(String(e?.message)) ? `NANO_UNAVAILABLE: ${e.message}` : String(e?.message ?? e) };
     }
@@ -174,10 +182,6 @@ export function App() {
           <span><button onClick={() => setMaxReads(Math.max(1, maxReads - 1))}>−</button> {expiry === "once" ? 1 : maxReads} <button onClick={() => setMaxReads(maxReads + 1)}>+</button></span>
         </label>
         <input placeholder="Purpose (optional)" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
-        <label className="row">Allow cloud condense
-          <input type="checkbox" checked={allowCloud && !!cloudEngine} disabled={!cloudEngine} onChange={(e) => setAllowCloud(e.target.checked)} />
-        </label>
-        {!cloudEngine && <p className="muted">Cloud off: Firebase config not set.</p>}
         <button className="primary" disabled={!sel.size || !paired} onClick={create}>Create access code</button>
       </section>
 
@@ -194,6 +198,8 @@ export function App() {
         </section>
       ))}
 
+      <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} />
+
       {receipts.map((r) => (
         <section className="card" key={r.at}>
           <h3>Receipt {r.code}</h3>
@@ -201,11 +207,18 @@ export function App() {
             <details key={s.host}>
               <summary>{s.host} — shared {s.receipt.shared} · redacted {s.receipt.redacted} · withheld {s.receipt.withheld}</summary>
               <div>{s.receipt.steps.map((x, i) => <span key={i} className="chip">{x.step}: {x.engine}</span>)}</div>
+              {s.receipt.notes.map((n, i) => <p key={i} className="muted">{n}</p>)}
               {[...handles.keys()].filter((h) => s.markdown.includes(`{{secret:${h}}}`)).map((h) => (
                 <button key={h} onClick={() => toEnv(h)}>Write {h} to .env.local</button>
               ))}
             </details>
           ))}
+          {!!r.pii?.length && (
+            <details>
+              <summary>{r.pii.length} personal value(s) the agent saw only as placeholders (shown here only)</summary>
+              <ul className="rules">{r.pii.map(([k, v]) => <li key={k}><code>{`{{pii:${k}}}`}</code> = {v}</li>)}</ul>
+            </details>
+          )}
         </section>
       ))}
     </div>

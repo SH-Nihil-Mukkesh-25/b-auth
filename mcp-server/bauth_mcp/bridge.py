@@ -10,6 +10,9 @@ from websockets.asyncio.server import serve
 from .audit import Auditor, build_record
 from .logutil import get_logger
 from .registry import Bundle, BauthError, Registry
+from .appcheck import mint_app_check_token
+from .policy import get_policy
+from . import recipe_store
 from .secrets_out import write_env_local
 
 log = get_logger()
@@ -29,6 +32,9 @@ class Bridge:
         self._server = None
         self.start_error = ""
         self.write_pairing_file = False
+        self.mint = mint_app_check_token  # replaced in tests
+        self.policy_fn = get_policy  # replaced in tests
+        self.recipes = recipe_store  # replaced in tests
 
     @property
     def paired(self) -> bool:
@@ -75,6 +81,7 @@ class Bridge:
                     if t == "hello" and secrets.compare_digest(str(msg.get("pairing", "")), self.pairing):
                         authed, self.ws = True, ws
                         await ws.send(json.dumps({"type": "hello_ok"}))
+                        await self._send_policy(ws)
                         continue
                     await ws.close(1008, "unpaired")
                     return
@@ -87,8 +94,56 @@ class Bridge:
                 if not f.done():
                     f.set_exception(BauthError("EXTENSION_DISCONNECTED", "Extension disconnected"))
 
+    async def _send_policy(self, ws) -> None:
+        try:
+            pol = await asyncio.get_running_loop().run_in_executor(None, self.policy_fn)
+            await ws.send(json.dumps({"type": "policy", **pol}))
+        except Exception as e:
+            log.warning("policy send failed: %s", type(e).__name__)
+
+    async def _appcheck(self, msg: dict[str, Any]) -> None:
+        """Mint an App Check token for the paired extension (custom provider). Only on the paired socket."""
+        rid, app_id = str(msg.get("id", "")), str(msg.get("appId", ""))
+        try:
+            if not app_id.count(":") >= 3:
+                raise ValueError("bad appId")
+            tok = await asyncio.get_running_loop().run_in_executor(None, self.mint, app_id)
+            reply = {"type": "appcheck_token", "id": rid, **tok}
+        except Exception as e:
+            log.warning("app check mint failed: %s", type(e).__name__)
+            reply = {"type": "appcheck_token", "id": rid, "error": type(e).__name__}
+        if self.ws:
+            await self.ws.send(json.dumps(reply))
+
+    async def _recipe(self, msg: dict[str, Any]) -> None:
+        """Shared recipes in Firestore (C3), on the paired socket only. Errors are reported, never fatal."""
+        t, rid = msg.get("type"), str(msg.get("id", ""))
+        loop = asyncio.get_running_loop()
+        reply: dict[str, Any] = {"type": "recipe_result", "id": rid}
+        try:
+            host, path, fp = str(msg.get("host", "")), str(msg.get("path", "")), str(msg.get("fingerprint", ""))
+            if t == "recipe_get":
+                reply.update(await loop.run_in_executor(None, self.recipes.get, host, path, fp))
+            elif t == "recipe_put":
+                await loop.run_in_executor(None, self.recipes.put, host, path, fp, msg.get("recipe") or {}, msg.get("skeleton"), str(msg.get("model", "")))
+                reply["ok"] = True
+            elif t == "recipe_stale":
+                await loop.run_in_executor(None, self.recipes.mark_stale, host, path, fp, str(msg.get("reason", "")))
+                reply["ok"] = True
+        except Exception as e:
+            log.warning("recipe store %s failed: %s", t, type(e).__name__)
+            reply["error"] = type(e).__name__
+        if self.ws:
+            await self.ws.send(json.dumps(reply))
+
     async def _on_message(self, msg: dict[str, Any]):
         t = msg.get("type")
+        if t == "appcheck_request":
+            await self._appcheck(msg)
+            return
+        if t in ("recipe_get", "recipe_put", "recipe_stale"):
+            await self._recipe(msg)
+            return
         if t == "bundle_upsert":
             self.registry.upsert(Bundle(**msg["bundle"]))
         elif t == "bundle_revoke":

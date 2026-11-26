@@ -23,6 +23,8 @@ def bundle(code="a#1", **kw):
 async def start():
     reg = Registry()
     br = Bridge(reg, EXT, port=0)
+    br.policy_fn = lambda: {"values": {"allow_cloud_recipes": "ask"}, "source": "test"}
+    br.mint = lambda app_id: {"token": "tok-for-" + app_id, "expireTimeMillis": 1}
     await br.start()
     return reg, br
 
@@ -35,6 +37,8 @@ async def pair(br):
     ws = await connect(url(br), origin=f"chrome-extension://{EXT}")
     await ws.send(json.dumps({"type": "hello", "pairing": br.pairing}))
     assert json.loads(await ws.recv())["type"] == "hello_ok"
+    pol = json.loads(await ws.recv())
+    assert pol["type"] == "policy" and pol["values"]["allow_cloud_recipes"] == "ask"
     return ws
 
 
@@ -129,3 +133,91 @@ def test_env_local_handoff(tmp_path):
     assert ".env.local" in (tmp_path / ".gitignore").read_text().splitlines()
     with pytest.raises(ValueError):
         write_env_local(str(tmp_path), "bad name", "x")
+
+
+async def test_appcheck_token_only_for_paired_extension():
+    _, br = await start()
+    try:
+        ws = await pair(br)
+        await ws.send(json.dumps({"type": "appcheck_request", "id": "r1", "appId": "1:2:web:3"}))
+        msg = json.loads(await ws.recv())
+        assert msg == {"type": "appcheck_token", "id": "r1", "token": "tok-for-1:2:web:3", "expireTimeMillis": 1}
+        await ws.send(json.dumps({"type": "appcheck_request", "id": "r2", "appId": "nope"}))
+        assert json.loads(await ws.recv())["error"]
+        await ws.close()
+        # an unpaired socket gets closed instead of a token
+        ws2 = await connect(url(br), origin=f"chrome-extension://{EXT}")
+        await ws2.send(json.dumps({"type": "appcheck_request", "id": "r3", "appId": "1:2:web:3"}))
+        with pytest.raises(Exception):
+            await ws2.recv()
+    finally:
+        await br.stop()
+
+
+def test_policy_falls_back_to_template(monkeypatch):
+    from bauth_mcp import policy
+
+    policy._cache.clear()
+    monkeypatch.setattr(policy, "_remote", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
+    pol = policy.get_policy()
+    assert pol["source"] == "template"
+    assert pol["values"]["allow_cloud_recipes"] == "ask"
+    assert "mail.google.com" in pol["values"]["never_send_hosts"]
+    assert pol["values"]["spotcheck_rate"] == 0.05
+    policy._cache.clear()
+
+
+async def test_recipe_store_rpc_paired_only_and_validated():
+    from bauth_mcp import recipe_store
+
+    _, br = await start()
+    saved = {}
+
+    class FakeStore:
+        def get(self, host, path, fp):
+            recipe_store.validate(host, path, fp)
+            return {"recipe": saved.get(fp), "stale": None, "others": len(saved) - (fp in saved)}
+
+        def put(self, host, path, fp, recipe, skeleton, model):
+            recipe_store.validate(host, path, fp, recipe, skeleton)
+            saved[fp] = {**recipe, "model": model, "createdAt": 1}
+
+        def mark_stale(self, host, path, fp, reason):
+            recipe_store.validate(host, path, fp)
+
+    br.recipes = FakeStore()
+    fp, fp2 = "a" * 64, "b" * 64
+    try:
+        ws = await pair(br)
+        ok = {"regions": [{"match": {"header": "name"}, "action": "redact", "kind": "pii.name"}], "fields": []}
+        await ws.send(json.dumps({"type": "recipe_put", "id": "p1", "host": "app.test", "path": "/customers", "fingerprint": fp, "recipe": ok, "skeleton": {"v": 1}, "model": "m"}))
+        assert json.loads(await ws.recv()) == {"type": "recipe_result", "id": "p1", "ok": True}
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g1", "host": "app.test", "path": "/customers", "fingerprint": fp}))
+        assert json.loads(await ws.recv())["recipe"]["regions"][0]["action"] == "redact"
+        # a new layout (other fingerprint): no recipe, but the store reports that one exists for the page
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g2", "host": "app.test", "path": "/customers", "fingerprint": fp2}))
+        assert json.loads(await ws.recv()) == {"type": "recipe_result", "id": "g2", "recipe": None, "stale": None, "others": 1}
+        # free text in a match, or a path with data in it, is refused
+        bad = {"regions": [{"match": {"text": "Alice"}, "action": "keep"}], "fields": []}
+        await ws.send(json.dumps({"type": "recipe_put", "id": "p2", "host": "app.test", "path": "/customers", "fingerprint": fp2, "recipe": bad, "skeleton": {}, "model": "m"}))
+        assert json.loads(await ws.recv())["error"] == "RecipeStoreError"
+        await ws.send(json.dumps({"type": "recipe_get", "id": "g3", "host": "app.test", "path": "/Alice Smith", "fingerprint": fp}))
+        assert json.loads(await ws.recv())["error"] == "RecipeStoreError"
+        await ws.close()
+        ws2 = await connect(url(br), origin=f"chrome-extension://{EXT}")
+        await ws2.send(json.dumps({"type": "recipe_get", "id": "g4", "host": "app.test", "path": "/customers", "fingerprint": fp}))
+        with pytest.raises(Exception):
+            await ws2.recv()
+    finally:
+        await br.stop()
+
+
+def test_recipe_store_accepts_value_type_rules():
+    """Seen live: a recipe matching { role: gridcell, type: email } was refused by the shared store."""
+    from bauth_mcp import recipe_store
+
+    ok = {"regions": [{"match": {"role": "gridcell", "type": "email"}, "action": "redact", "kind": "pii.email"}], "fields": []}
+    recipe_store.validate("app.test", "/analytics/dashboard", "a" * 64, ok, {"v": 1})
+    bad = {"regions": [{"match": {"type": "jane doe"}, "action": "keep"}], "fields": []}
+    with pytest.raises(recipe_store.RecipeStoreError):
+        recipe_store.validate("app.test", "/analytics/dashboard", "a" * 64, bad, {"v": 1})

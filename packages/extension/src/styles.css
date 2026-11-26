@@ -30,3 +30,7 @@ button.danger { color:var(--err); } button.link { border:0; text-align:left; col
 .toast { background:var(--ac); color:#fff; padding:8px 12px; border-radius:10px; animation:in .2s ease; }
 .err { color:var(--err); margin:0; }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
+.consent { border:1px dashed var(--ac); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:8px; }
+.payload { max-height:260px; overflow:auto; background:rgba(127,127,127,.08); border-radius:8px; padding:8px; font:11px/1.45 ui-monospace, monospace; white-space:pre; margin:0; }
+.rules { margin:4px 0 0; padding-left:18px; font-size:12px; display:flex; flex-direction:column; gap:3px; }
+select { padding:6px 8px; border-radius:8px; border:1px solid var(--bd); background:transparent; color:inherit; }

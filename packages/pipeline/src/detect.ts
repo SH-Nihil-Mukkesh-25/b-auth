@@ -35,11 +35,12 @@ const RULES: { kind: Kind; cls: "SECRET" | "PII"; re: RegExp; ok?: (v: string) =
   { kind: "email", cls: "PII", re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g },
   { kind: "iban", cls: "PII", re: /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/g, ok: ibanOk },
   {
-    kind: "card", cls: "PII", re: /\b(?:\d[ -]?){13,19}\b/g,
+    kind: "card", cls: "PII", re: /(?<![A-Za-z][-_])\b(?:\d[ -]?){13,19}\b(?![-_]?[A-Za-z])/g,
     ok: (v) => { const d = v.replace(/\D/g, ""); return d.length >= 13 && d.length <= 19 && luhn(d); },
   },
-  { kind: "ssn", cls: "PII", re: /\b\d{3}-\d{2}-\d{4}\b/g },
-  { kind: "phone", cls: "PII", re: /(?<![\w.])\+?\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]\d{3,4}[ .-]\d{3,4}\b/g },
+  { kind: "ssn", cls: "PII", re: /(?<![\w-])\d{3}-\d{2}-\d{4}(?![\w-])/g },
+  // Not glued to an ID: "NF-2025-1104-0007" or "INV-555-123-4567" are invoice numbers, not phones (seen live).
+  { kind: "phone", cls: "PII", re: /(?<![\w.-])\+?\d{1,3}[ .-]?\(?\d{2,4}\)?[ .-]\d{3,4}[ .-]\d{3,4}(?![\w-])/g },
 ];
 
 export function detect(text: string): Hit[] {

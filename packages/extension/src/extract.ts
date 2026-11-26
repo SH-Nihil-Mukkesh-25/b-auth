@@ -10,12 +10,18 @@ export interface ExtractResult {
   url: string;
   title: string;
   lines: string[];
+  /** Per line: [node id, text piece] pairs linking the line to `tree` (for recipes). Local only. */
+  parts: [number, string][][];
   hiddenFrames: string[]; // urls of iframes that are not visible; their content must be ignored
+  /** Visible structure for the skeleton builder. Contains real values: never sent anywhere as is. */
+  tree: TreeNode;
   truncated: boolean;
   /** false when the tab has no layout (never rendered / zero-size window): every box measures 0 and nothing can be judged visible. */
   layoutOk: boolean;
   stats: { nodes: number; hiddenSubtrees: number; hiddenText: number };
 }
+
+export interface TreeNode { t: string; r?: string; c?: string; a?: string; x?: string[]; k?: TreeNode[]; i?: number }
 
 export function pageExtractor(): ExtractResult {
   const MAX_NODES = 80000, MAX_CHARS = 400000, MAX_LINE = 600;
@@ -27,6 +33,10 @@ export function pageExtractor(): ExtractResult {
   const FRAMES = new Set(["iframe", "frame"]);
 
   const lines: string[] = [];
+  const parts: [number, string][][] = [];
+  let curParts: [number, string][] = [];
+  const root: TreeNode = { t: "body", k: [], i: 0 };
+  let curNode: TreeNode = root;
   const hiddenFrames: string[] = [];
   let cur = "", prefix = "", chars = 0, nodes = 0, truncated = false, inRow = 0, inPre = 0;
   let hiddenSubtrees = 0, hiddenText = 0, noGeom = 0;
@@ -37,12 +47,17 @@ export function pageExtractor(): ExtractResult {
   const flush = () => {
     const t = cur.replace(/[\s ]+/g, " ").replace(/(\s*\|)+\s*$/, "").trim();
     cur = "";
+    const ps = curParts;
+    curParts = [];
     const p = prefix;
     prefix = "";
-    if (!t) return;
-    const line = p + (t.length > MAX_LINE ? t.slice(0, MAX_LINE) + "…" : t);
+    // Empty cells (whitespace-only resize handles and menu buttons in grid headers) leave runs of " | | |".
+    const tc = t.replace(/\|(?:\s*\|)+/g, "|").replace(/^\s*\|\s*/, "").trim();
+    if (!tc) return;
+    const line = p + (tc.length > MAX_LINE ? tc.slice(0, MAX_LINE) + "…" : tc);
     if (lines.length && lines[lines.length - 1] === line) return;
     lines.push(line);
+    parts.push(ps);
     chars += line.length;
   };
   const boundary = () => {
@@ -139,10 +154,18 @@ export function pageExtractor(): ExtractResult {
       const text = (node as Text).nodeValue ?? "";
       if (!text.trim()) { if (text) cur += " "; return; }
       if (!textVisible(node as Text)) { hiddenText++; return; }
+      const norm = text.replace(/[\s ]+/g, " ").trim();
+      (curNode.x ??= []).push(norm);
+      const id = curNode.i ?? 0;
       if (inPre > 0 && text.includes("\n")) {
-        const parts = text.split("\n");
-        parts.forEach((p, i) => { cur += p; if (i < parts.length - 1) flush(); });
-      } else cur += text;
+        const pieces = text.split("\n");
+        pieces.forEach((p, i) => {
+          const pn = p.replace(/[\s ]+/g, " ").trim();
+          if (pn) curParts.push([id, pn]);
+          cur += p;
+          if (i < pieces.length - 1) flush();
+        });
+      } else { cur += text; curParts.push([id, norm]); }
       return;
     }
     if (node.nodeType !== 1) return; // comments etc. are never read
@@ -163,6 +186,16 @@ export function pageExtractor(): ExtractResult {
     const op = parseFloat(cs.opacity);
     const nextAcc = acc * (Number.isNaN(op) ? 1 : op);
     if (elementHidden(el, cs, nextAcc)) { hiddenSubtrees++; return; }
+    const tn: TreeNode = { t: name, i: nodes };
+    const role = el.getAttribute("role");
+    if (role) tn.r = role;
+    const cls = el.getAttribute("class");
+    if (cls) tn.c = cls;
+    const al = el.getAttribute("aria-label");
+    if (al) tn.a = al;
+    const parentNode = curNode;
+    (parentNode.k ??= []).push(tn);
+    curNode = tn;
 
     const display = cs.display;
     const isCell = display === "table-cell" || name === "td" || name === "th";
@@ -188,6 +221,7 @@ export function pageExtractor(): ExtractResult {
       (assigned.length ? assigned : Array.from(el.childNodes)).forEach((c) => walk(c, nextAcc));
     } else el.childNodes.forEach((c) => walk(c, nextAcc));
 
+    curNode = parentNode;
     if (cvSkipped) noGeom--;
     if (name === "pre") inPre--;
     if (isRow) { inRow--; flush(); }
@@ -202,7 +236,9 @@ export function pageExtractor(): ExtractResult {
     url: location.href,
     title: document.title,
     lines,
+    parts,
     hiddenFrames,
+    tree: root,
     truncated,
     layoutOk: window.innerWidth > 0 && document.documentElement.getBoundingClientRect().width > 0,
     stats: { nodes, hiddenSubtrees, hiddenText },

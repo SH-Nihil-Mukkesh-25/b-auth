@@ -1,7 +1,6 @@
-import { initializeApp } from "firebase/app";
 import { getAI, getGenerativeModel, GoogleAIBackend, InferenceMode } from "firebase/ai";
-import { NanoUnavailable, type NanoEngine, type CloudEngine } from "@bauth/pipeline";
-import { firebaseConfig, firebaseConfigured } from "./firebase.config";
+import { NanoUnavailable, type NanoEngine } from "@bauth/pipeline";
+import { firebaseApp } from "./firebase";
 
 export type NanoState = "ready" | "downloadable" | "downloading" | "unavailable";
 
@@ -23,8 +22,7 @@ export async function probeNano(): Promise<{ state: NanoState; quota?: number }>
 
 let ai: ReturnType<typeof getAI> | null = null;
 function getAi() {
-  if (!firebaseConfigured) throw new Error("Firebase not configured (src/firebase.config.ts)");
-  ai ??= getAI(initializeApp(firebaseConfig), { backend: new GoogleAIBackend() });
+  ai ??= getAI(firebaseApp(), { backend: new GoogleAIBackend() });
   return ai;
 }
 
@@ -60,13 +58,3 @@ export const nanoEngine: NanoEngine = async (prompt, schema) => {
     throw new NanoUnavailable(`On-device inference failed: ${e?.message ?? e}`);
   }
 };
-
-export const cloudEngine: CloudEngine | undefined = firebaseConfigured
-  ? async (prompt) => {
-      const model = getGenerativeModel(getAi(), {
-        mode: InferenceMode.ONLY_IN_CLOUD,
-        inCloudParams: { model: "gemini-2.5-flash" },
-      } as any);
-      return (await model.generateContent(prompt)).response.text();
-    }
-  : undefined;
