@@ -53,7 +53,23 @@ function rowsOf(table: RawNode): RawNode[] {
   walk(table);
   return out;
 }
-const cellsOf = (row: RawNode) => (row.k ?? []).filter(isCell);
+/**
+ * Cells of a row in column order. Grids such as AG Grid wrap cells in presentation elements inside the row
+ * (row > div[presentation] > gridcell), so wrappers are descended through; nested rows, tables and cells are not.
+ */
+function cellsOf(row: RawNode): RawNode[] {
+  const out: RawNode[] = [];
+  const walk = (n: RawNode) => {
+    for (const c of n.k ?? []) {
+      if (isCell(c)) out.push(c);
+      else if (!isRow(c) && !isTable(c)) walk(c);
+    }
+  };
+  walk(row);
+  return out;
+}
+
+type Inherited = { header?: string; label?: string; isLabel?: boolean; row?: { col: number; headers: (string | undefined)[] } };
 
 /** Structural context for every node id in the captured tree. Local only (the tree contains real values). */
 export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, NodeCtx> {
@@ -61,20 +77,29 @@ export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, No
   const out = new Map<number, NodeCtx>();
   const headersFor = new Map<RawNode, (string | undefined)[]>();
 
-  const visit = (n: RawNode, parent: NodeCtx, inherited: { header?: string; label?: string; isLabel?: boolean }) => {
+  const visit = (n: RawNode, parent: NodeCtx, inh: Inherited) => {
+    let { header, isLabel } = inh;
+    let row = inh.row;
+    if (isCell(n) && row) {
+      // A cell takes the header of its column; header cells are labels themselves.
+      if (isHeaderCell(n)) { header = undefined; isLabel = true; }
+      else header = row.headers[row.col];
+      row.col++;
+      row = undefined; // content inside a cell is not a new column
+    }
     const ctx: NodeCtx = {
       tags: new Set(parent.tags).add(n.t),
       roles: new Set(parent.roles),
       classes: new Set(parent.classes),
-      header: inherited.header,
-      label: inherited.label,
-      isLabel: inherited.isLabel,
+      header,
+      label: inh.label,
+      isLabel,
     };
     const role = n.r?.trim().toLowerCase();
     if (role && ROLES.has(role)) ctx.roles.add(role);
     if (n.c) for (const t of classTokens(n.c)) if (vocab.has(t)) ctx.classes.add(t);
     if (isLabelEl(n)) ctx.isLabel = true;
-    else if (n.a) { const l = normLabel(n.a, vocab); ctx.label = l; ctx.header = undefined; }
+    else if (n.a && !isCell(n)) { const l = normLabel(n.a, vocab); ctx.label = l; ctx.header = undefined; }
     if (n.i !== undefined) out.set(n.i, ctx);
 
     if (isTable(n)) {
@@ -82,34 +107,25 @@ export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, No
       const head = rows.find((r) => { const cs = cellsOf(r); return cs.length > 0 && cs.every(isHeaderCell); });
       headersFor.set(n, head ? cellsOf(head).map((c) => normLabel(fullText(c), vocab)) : []);
       currentTable.push(n);
-      try { visitKids(n, ctx); } finally { currentTable.pop(); }
+      try { visitKids(n, ctx, undefined); } finally { currentTable.pop(); }
       return;
     }
-    visitKids(n, ctx);
+    if (isRow(n)) {
+      const headers = currentTable.length ? headersFor.get(currentTable[currentTable.length - 1]) ?? [] : [];
+      visitKids(n, ctx, { col: 0, headers });
+      return;
+    }
+    visitKids(n, ctx, row);
   };
 
-  const visitKids = (n: RawNode, ctx: NodeCtx) => {
-
-    const kids = n.k ?? [];
-    if (isRow(n)) {
-      // Header list of the nearest table: found by walking the recorded tables (rows are always inside one).
-      const headers = currentTable.length ? headersFor.get(currentTable[currentTable.length - 1]) ?? [] : [];
-      let col = 0;
-      for (const c of kids) {
-        if (isCell(c)) {
-          visit(c, ctx, { header: isHeaderCell(c) ? undefined : headers[col], label: ctx.label, isLabel: ctx.isLabel || isHeaderCell(c) });
-          col++;
-        } else visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel });
-      }
-      return;
-    }
+  const visitKids = (n: RawNode, ctx: NodeCtx, row: Inherited["row"]) => {
     // Siblings that follow a label element (dt -> dd, label -> value, heading -> section) are its values.
     let pending: string | undefined;
-    for (const c of kids) {
+    for (const c of n.k ?? []) {
       if (isLabelEl(c) && !isCell(c)) {
         pending = normLabel(fullText(c), vocab);
-        visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel });
-      } else visit(c, ctx, { header: ctx.header, label: pending ?? ctx.label, isLabel: ctx.isLabel });
+        visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel, row });
+      } else visit(c, ctx, { header: ctx.header, label: row ? ctx.label : pending ?? ctx.label, isLabel: ctx.isLabel, row });
     }
   };
   const currentTable: RawNode[] = [];

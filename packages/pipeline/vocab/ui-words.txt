@@ -139,3 +139,6 @@ enterprise team business personal individual
 
 # Deliberately EXCLUDED (also common first names; never add): will mark bill grant chase ray rose may june
 # april august max victor frank page? (kept: page is overwhelmingly UI) penny dawn hope faith joy
+
+## finance dashboards (added 2026-11-26 from the live AG Grid test: column headers and page names)
+company counterparty ledger receivables cash catalogue

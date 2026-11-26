@@ -3,7 +3,7 @@ import { stripHtml, type Segment } from "./strip";
 import { chunkSegments } from "./chunk";
 import { selectForJudging } from "./select";
 import { judgeChunk, type NanoEngine, type Label } from "./judge";
-import { enforce, rescan, type CleanedText } from "./enforce";
+import { enforce, rescan, scrub, type CleanedText } from "./enforce";
 import type { RawNode } from "./egress";
 import type { Recipe } from "./recipe";
 import { Pseudonymizer, type PiiMode } from "./pseudonym";
@@ -74,16 +74,19 @@ interface TabOut { text: CleanedText; handles: Map<string, string>; receipt: Omi
 
 /** The full on-device path: Nano judges (a budgeted selection of) every line; code enforces. */
 async function nanoPath(segs: Segment[], host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void, pz: Pseudonymizer): Promise<TabOut> {
-  const { selected, skipped } = selectForJudging(segs, purpose, perTab);
+  const sc = scrub(segs, host, pz); // code replaces detector hits first; Nano judges what is left
+  const { selected, skipped } = selectForJudging(sc.judge, purpose, perTab);
   const notes: string[] = [];
   if (skipped) notes.push(`page is large: judged the ${selected.length} most relevant of ${segs.length} lines; ${skipped} others were left out`);
   L(`${segs.length} lines, judging ${selected.length}`);
   const labels = new Map<number, Label>();
   await judgeAll(d, selected, purpose, labels, L);
-  const r = enforce(segs, labels, host, pz);
+  const r = enforce(sc.share, labels, host, pz);
+  const handles = new Map(sc.handles);
+  for (const [k, v] of r.handles) handles.set(handles.has(k) ? `${k}_d` : k, v);
   return {
-    text: r.text, handles: r.handles,
-    receipt: { ...r.receipt, notes: [...notes, ...r.receipt.notes], steps: [
+    text: r.text, handles,
+    receipt: { ...r.receipt, redacted: r.receipt.redacted + sc.redacted, handles: handles.size, notes: [...notes, ...r.receipt.notes], steps: [
       { step: "strip+detect", engine: "Code" }, { step: "judge", engine: "On-device" }, { step: "enforce", engine: "Code" },
     ] },
   };
@@ -101,7 +104,11 @@ async function recipePath(
   const ctxs = nodeContexts(tree, { extraVocab: look.extraVocab });
   const a = applyRecipe(lines, parts, ctxs, look.recipe, host, pz);
   const kept = a.lines.filter((l) => l.cls !== "dropped");
-  const toNano = kept.filter((l) => l.cls === "nano" || l.cls === "untrusted").map((l) => ({ n: l.n, text: l.text }));
+  // Code replaces detector hits first; Nano judges what is left (judgeText), the agent gets shareText.
+  const sc = scrub(kept.map((l) => ({ n: l.n, text: l.text })), host, pz);
+  const shareText = new Map(sc.share.map((x) => [x.n, x.text]));
+  const judgeText = new Map(sc.judge.map((x) => [x.n, x.text]));
+  const toNano = kept.filter((l) => l.cls === "nano" || l.cls === "untrusted").map((l) => ({ n: l.n, text: judgeText.get(l.n)! }));
   // A drifted layout gets a doubled spot check (rate x2, at least 5 lines).
   const sample = look.driftedFrom
     ? spotSample(kept, Math.min(1, d.recipes!.spotcheckRate * 2), 5, d.recipes!.rand)
@@ -111,7 +118,7 @@ async function recipePath(
   // Spot check first: if Nano finds personal data or a secret in what the recipe would share as plain data, the
   // recipe no longer fits this page. It is marked stale and the read takes the full on-device path instead.
   const spot = new Map<number, Label>();
-  if (sample.length) await judgeAll(d, sample.map((l) => ({ n: l.n, text: l.text })), purpose, spot, L, "spot-check");
+  if (sample.length) await judgeAll(d, sample.map((l) => ({ n: l.n, text: judgeText.get(l.n)! })), purpose, spot, L, "spot-check");
   const flagged = sample.filter((l) => { const x = spot.get(l.n); return x && x.risk !== "NONE"; });
   if (flagged.length) {
     return { stale: `spot check: Nano flagged ${flagged.length} of ${sample.length} sampled kept line(s) as ${[...new Set(flagged.map((l) => spot.get(l.n)!.risk.toLowerCase()))].join("/")}` } as TabOut;
@@ -122,9 +129,10 @@ async function recipePath(
   if (selected.length) await judgeAll(d, selected, purpose, labels, L);
   for (const l of kept) if (l.cls === "structured" && !labels.has(l.n)) labels.set(l.n, { n: l.n, relevance: "KEEP", risk: "NONE" });
 
-  const segs: Segment[] = kept.map((l: AppliedLine) => ({ n: l.n, text: l.cls === "untrusted" ? UNTRUSTED + l.text : l.text }));
+  const segs: Segment[] = kept.map((l: AppliedLine) => ({ n: l.n, text: (l.cls === "untrusted" ? UNTRUSTED : "") + shareText.get(l.n)! }));
   const r = enforce(segs, labels, host, pz);
   const handles = new Map(a.handles);
+  for (const [k, v] of sc.handles) handles.set(handles.has(k) ? `${k}_d` : k, v);
   for (const [k, v] of r.handles) handles.set(handles.has(k) ? `${k}_d` : k, v);
   const notes = [
     `recipe applied (layout ${look.fingerprint.slice(0, 12)}${look.driftedFrom ? `, drifted from ${look.driftedFrom.slice(0, 12)}: all ${look.recipe.regions.length} rules still match` : ""}, ${look.recipe.model}): ${a.counts.structured} structured line(s) skipped the relevance pass, ` +
@@ -135,7 +143,7 @@ async function recipePath(
   return {
     text: r.text, handles,
     receipt: {
-      ...r.receipt, redacted: r.receipt.redacted + a.redacted, handles: handles.size, notes: [...notes, ...r.receipt.notes],
+      ...r.receipt, redacted: r.receipt.redacted + a.redacted + sc.redacted, handles: handles.size, notes: [...notes, ...r.receipt.notes],
       steps: [
         { step: "strip+detect", engine: "Code" }, { step: "recipe", engine: "Code" },
         { step: "judge+spot-check", engine: "On-device" }, { step: "enforce", engine: "Code" },

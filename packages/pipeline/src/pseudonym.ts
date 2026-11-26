@@ -25,7 +25,7 @@ export class Pseudonymizer {
   /** placeholder name -> real value (local only: stashed in the extension, never sent to the agent). */
   readonly values = new Map<string, string>();
   /** Distinct values shown as is because the user named them in the purpose. */
-  readonly echoedValues = new Set<string>();
+  readonly echoedValues = new Map<string, string>(); // normalised value -> kind
   get echoed() { return this.echoedValues.size; }
   private byValue = new Map<string, string>();
   private counters: Record<string, number> = {};
@@ -46,7 +46,7 @@ export class Pseudonymizer {
   replace(kind: string, value: string): string {
     const k = SHORT[kind] ?? "pii";
     const v = norm(value);
-    if (ECHO.has(k) && this.mentioned(v)) { this.echoedValues.add(v); return value; }
+    if (ECHO.has(k) && this.mentioned(v)) { this.echoedValues.set(v, k); return value; }
     if (this.mode === "redact") return `[redacted:${kind}]`;
     const key = `${k}\u0001${v}`;
     let name = this.byValue.get(key);
@@ -57,5 +57,17 @@ export class Pseudonymizer {
       this.values.set(name, value);
     }
     return `{{pii:${name}}}`;
+  }
+
+  /**
+   * Text for the on-device judge: values shown as is because the user named them are masked again, so Nano does
+   * not withhold a whole line just because it contains the very value the user asked about.
+   */
+  maskEchoes(text: string): string {
+    let out = text;
+    for (const v of [...this.echoedValues.keys()].sort((a, b) => b.length - a.length)) {
+      out = out.replace(new RegExp(esc(v).replace(/ /g, "\\s+"), "gi"), "{{pii:mentioned}}");
+    }
+    return out;
   }
 }
