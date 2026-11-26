@@ -153,3 +153,15 @@ describe("A5 canary (browser-free part; the in-browser run covers the extractor 
     expect(isVerified(verifySkeleton(s, [...rawStrings(tree), url]))).toBe(true);
   });
 });
+
+describe("deep real-world DOMs (AG Grid dashboard: 39 levels)", () => {
+  it("buildSkeleton handles 60 nested levels with repeated siblings without blowing up", () => {
+    const mk = (d: number): RawNode =>
+      d === 0 ? { t: "span", c: "cell value", x: ["42"] }
+        : { t: "div", c: `panel level wrapper`, k: [mk(d - 1), mk(0), { t: "div", c: "row", k: [mk(0)] }, { t: "div", c: "row", k: [mk(0)] }] };
+    const t0 = Date.now();
+    const skel = buildSkeleton({ t: "body", k: [mk(60)] }, "https://example.com/analytics/dashboard");
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(JSON.stringify(skel).length).toBeGreaterThan(100);
+  });
+});

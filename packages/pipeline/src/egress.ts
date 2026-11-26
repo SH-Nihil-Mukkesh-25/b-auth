@@ -175,8 +175,18 @@ function buildNode(n: RawNode, vocab: ReadonlySet<string>): SkelNode {
 }
 
 /** Structural signature: everything except text shapes and repetition counts. */
+// Built as a flat string and memoised. (It used to JSON.stringify each child's signature inside its parent's, which
+// doubles the escaping backslashes per level: 2^39 characters on a real AG Grid dashboard -> "Invalid string length".)
+// Fields are vocabulary words, tags, roles or fixed tokens, so the control-character separators cannot collide.
+const sigCache = new WeakMap<SkelNode, string>();
 function sig(n: SkelNode): string {
-  return JSON.stringify([n.t, n.r ?? "", n.c ?? [], n.l ?? "", n.x ? 1 : 0, (n.k ?? []).map(sig)]);
+  let s = sigCache.get(n);
+  if (s === undefined) {
+    s = [n.t, n.r ?? "", (n.c ?? []).join("\u0002"), n.l ?? "", n.x ? "1" : "0"].join("\u0001") +
+      "\u0003" + (n.k ?? []).map(sig).join("\u0004") + "\u0005";
+    sigCache.set(n, s);
+  }
+  return s;
 }
 function mergeNodes(a: SkelNode, b: SkelNode): SkelNode {
   const out: SkelNode = { ...a };
