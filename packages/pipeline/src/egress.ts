@@ -152,7 +152,8 @@ export function keptClassTokens(cls: string, gate: Gate): string[] {
   const kept = new Set<string>();
   for (const name of cls.split(/\s+/).filter(Boolean)) {
     const toks = classTokens(name);
-    if (gate.classOk(name)) toks.forEach((t) => kept.add(looksHashed(t) ? HASH_TOKEN : t));
+    // Utility-class fragments ("px-4 h-16" -> px, 4, h, 16) are public but say nothing and bloat the payload.
+    if (gate.classOk(name)) toks.forEach((t) => { if (looksHashed(t)) kept.add(HASH_TOKEN); else if (t.length >= 3 && !/^\d+$/.test(t)) kept.add(t); });
     else if (toks.some(looksHashed)) kept.add(HASH_TOKEN);
   }
   return [...kept].sort();
@@ -206,7 +207,9 @@ const sigCache = new WeakMap<SkelNode, string>();
 function sig(n: SkelNode): string {
   let s = sigCache.get(n);
   if (s === undefined) {
-    s = [n.t, n.r ?? "", (n.c ?? []).join("\u0002"), n.l ?? "", n.x ? "1" : "0"].join("\u0001") +
+    // Class names are left out on purpose: alternating rows carry "even"/"odd"/"first" (seen live on AG Grid), and
+    // comparing them stopped rows from collapsing, which sent the exact row count and per-row value types.
+    s = [n.t, n.r ?? "", n.l ?? "", n.x ? "1" : "0"].join("\u0001") +
       "\u0003" + (n.k ?? []).map(sig).join("\u0004") + "\u0005";
     sigCache.set(n, s);
   }
@@ -216,6 +219,10 @@ function mergeNodes(a: SkelNode, b: SkelNode): SkelNode {
   const out: SkelNode = { ...a };
   const x = mergeShapes(a.x, b.x);
   if (x) out.x = x;
+  // Only classes every repeated node shares describe the group ("row"), not one member ("odd", "selected").
+  const common = (a.c ?? []).filter((c) => b.c?.includes(c));
+  if (common.length) out.c = common;
+  else delete out.c;
   if (a.k && b.k) out.k = a.k.map((c, i) => mergeNodes(c, b.k![i]));
   return out;
 }

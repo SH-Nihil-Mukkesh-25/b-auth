@@ -210,3 +210,14 @@ async def test_recipe_store_rpc_paired_only_and_validated():
             await ws2.recv()
     finally:
         await br.stop()
+
+
+def test_recipe_store_accepts_value_type_rules():
+    """Seen live: a recipe matching { role: gridcell, type: email } was refused by the shared store."""
+    from bauth_mcp import recipe_store
+
+    ok = {"regions": [{"match": {"role": "gridcell", "type": "email"}, "action": "redact", "kind": "pii.email"}], "fields": []}
+    recipe_store.validate("app.test", "/analytics/dashboard", "a" * 64, ok, {"v": 1})
+    bad = {"regions": [{"match": {"type": "jane doe"}, "action": "keep"}], "fields": []}
+    with pytest.raises(recipe_store.RecipeStoreError):
+        recipe_store.validate("app.test", "/analytics/dashboard", "a" * 64, bad, {"v": 1})

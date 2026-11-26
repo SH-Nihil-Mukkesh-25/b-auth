@@ -156,9 +156,24 @@ export function regionMatches(r: Region, ctx: NodeCtx, pieceType?: string): bool
 }
 /** Value types that are structured data on their own; "keep by type" is only honoured for these. */
 const STRUCTURED_TYPES = new Set(["date", "time", "money", "percent", "number", "id"]);
-const keepTooBroad = (r: Region) =>
-  r.action === "keep" && !r.match.header && !r.match.label && !r.match.classToken && !r.match.role &&
-  (!r.match.tag || BROAD.has(r.match.tag)) && !(r.match.type && STRUCTURED_TYPES.has(r.match.type));
+/** Generic container roles: like a broad tag, they say nothing about which data a region holds. */
+const BROAD_ROLES = new Set(["cell", "gridcell", "row", "rowgroup", "grid", "table", "treegrid", "list", "listitem", "group", "presentation", "none", "main", "region", "document", "application"]);
+/** Free-text-like value types: a keep on these needs a specific header, label or class (seen live: gridcell + text -> keep covered a notes column). */
+const TEXTLIKE_TYPES = new Set(["text", "word", "name", "mixed"]);
+/**
+ * A "keep" that would let Nano skip broad, unidentified content is ignored (counted in the receipt). Specific means a
+ * header, label or class token; a structured value type (date, money, id...) is specific enough on its own.
+ */
+const keepTooBroad = (r: Region) => {
+  if (r.action !== "keep") return false;
+  const m = r.match;
+  if (m.header || m.label || m.classToken) return false;
+  if (m.type && TEXTLIKE_TYPES.has(m.type)) return true;
+  if (m.type && STRUCTURED_TYPES.has(m.type)) return false;
+  const roleBroad = !m.role || BROAD_ROLES.has(m.role);
+  const tagBroad = !m.tag || BROAD.has(m.tag) || ["td", "th", "tr", "li", "dd"].includes(m.tag);
+  return roleBroad && tagBroad;
+};
 
 export type LineClass = "dropped" | "structured" | "untrusted" | "nano";
 export interface AppliedLine { n: number; text: string; cls: LineClass; keepPieces: number }

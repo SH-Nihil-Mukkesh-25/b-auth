@@ -115,3 +115,43 @@ describe("withheld lines say which check withheld them", () => {
     ]);
   });
 });
+
+// ---------- second live run (2026-11-27): ledger view with a type-based recipe ----------
+import { judgeChunk, buildSkeleton, neutralise } from "../src";
+
+describe("second live AG Grid run", () => {
+  it("Nano never sees our own placeholders: they become a neutral [hidden]", async () => {
+    let seen = "";
+    const nano: NanoEngine = async (p) => { seen = p; return JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }); };
+    await judgeChunk(nano, [{ n: 1, text: "12/11/2026 22:30 | T0006 | Success | {{pii:email_1}} | {{secret:h_key_1}} | [redacted:phone]" }], "");
+    expect(seen).toContain("1: 12/11/2026 22:30 | T0006 | Success | [hidden] | [hidden] | [hidden]");
+    expect(seen).not.toMatch(/\{\{pii|\{\{secret|redacted:/);
+    expect(neutralise("{{pii:mentioned}}")).toBe("[hidden]");
+  });
+
+  it("alternating row classes (even/odd/first) no longer stop rows collapsing, so the exact count stays hidden", () => {
+    const rows = Array.from({ length: 14 }, (_, i) => ({ t: "div", r: "row", c: `ag-row ${i % 2 ? "ag-row-odd" : "ag-row-even"}${i === 0 ? " ag-row-first" : ""}`,
+      k: [{ t: "div", r: "gridcell", c: "ag-cell", x: ["12/11/2026"] }, { t: "div", r: "gridcell", c: "ag-cell", x: [i % 3 ? "a@b.io" : "(Blanks)"] }] } as RawNode));
+    const g = { site: { phrases: [], classes: ["ag-row", "ag-row-odd", "ag-row-even", "ag-row-first", "ag-cell"], segments: [] } };
+    const s = JSON.stringify(buildSkeleton({ t: "body", k: [{ t: "div", r: "rowgroup", k: rows }] }, URL_, g));
+    expect(s).toContain('"n":"6-20"');
+    expect(s).not.toMatch(/odd|even|first/);
+    expect((s.match(/"r":"row"/g) ?? []).length).toBe(1);
+    expect(s).toContain("type:mixed"); // email vs (Blanks) merged per column, not reported per row
+  });
+
+  it("utility-class fragments (numbers, 1-2 letters) are dropped from confirmed classes", () => {
+    const s = buildSkeleton({ t: "div", c: "px-4 h-16 flex items-center", x: ["x"] }, URL_, { site: { phrases: [], classes: ["px-4", "h-16", "flex", "items-center"], segments: [] } });
+    expect(s.root.c).toEqual(["center", "flex", "items"]);
+  });
+
+  it("keep by a free-text-like type needs a specific header/label/class; structured types may stand alone", () => {
+    const g2 = agGrid([["NF-1", "a@b.io", "Notes about Jane", "Open", "06/12/2025"]]);
+    const ctx = nodeContexts(g2.tree, AG);
+    const a = (regions: RecipeBody["regions"]) => applyRecipe(g2.lines, g2.parts, ctx, { fields: [], regions }, "h");
+    expect(a([{ match: { role: "gridcell", type: "text" }, action: "keep" }]).ignoredRules).toBe(1);
+    expect(a([{ match: { role: "gridcell" }, action: "keep" }]).ignoredRules).toBe(1);
+    expect(a([{ match: { role: "gridcell", type: "date" }, action: "keep" }]).ignoredRules).toBe(0);
+    expect(a([{ match: { header: "invoice", type: "id" }, action: "keep" }]).ignoredRules).toBe(0);
+  });
+});

@@ -78,7 +78,7 @@ describe("A2 buildSkeleton: one test per §2.3 row", () => {
   });
   it("class names: confirmed names kept as tokens, hash-like -> ⟨h⟩, data dropped", () => {
     const s = buildSkeleton(T("div", { c: "table-row user-jane-doe order-48213 css-1x9ab3 isActive", x: ["v"] }), page, site([], ["table-row", "isActive"]));
-    expect(s.root.c).toEqual(["active", "is", "row", "table", HASH_TOKEN].sort());
+    expect(s.root.c).toEqual(["active", "row", "table", HASH_TOKEN].sort()); // "is" (2 letters) is dropped as noise
     expect(JSON.stringify(s)).not.toMatch(/jane|doe|48213|1x9ab3|user|order/);
   });
   it("id, data-*, href, src, title, alt and input values never exist in the raw tree, so cannot be sent", () => {

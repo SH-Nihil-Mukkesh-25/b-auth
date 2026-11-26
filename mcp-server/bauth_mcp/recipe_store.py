@@ -19,7 +19,10 @@ from typing import Any, Optional
 from .appcheck import _access_token, _sa_path
 
 ACTIONS = {"drop", "redact", "handle", "untrusted", "keep"}
-MATCH_KEYS = {"tag", "role", "header", "label", "classToken"}
+MATCH_KEYS = {"tag", "role", "header", "label", "classToken", "type"}
+# Value types a recipe may match on (pipeline/src/site-vocab.ts TYPES).
+TYPES = {"email", "phone", "card", "iban", "govid", "secret", "url", "date", "time", "money", "percent", "number", "id",
+         "name", "word", "text", "mixed"}
 HOST_RE = re.compile(r"^[a-z0-9.-]{1,253}$")
 PATH_RE = re.compile(r"^/[a-z:/-]*$")
 FP_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -59,6 +62,8 @@ def validate(host: str, path: str, fp: str, recipe: Any = None, skeleton: Any = 
         for r in recipe["regions"]:
             if r.get("action") not in ACTIONS or not set(r.get("match", {})) <= MATCH_KEYS:
                 raise RecipeStoreError("bad region")
+            if "type" in r["match"] and r["match"]["type"] not in TYPES:
+                raise RecipeStoreError("bad type")
         if len(json.dumps(recipe)) > 64_000:
             raise RecipeStoreError("recipe too large")
     if skeleton is not None and len(json.dumps(skeleton)) > 30_000:
