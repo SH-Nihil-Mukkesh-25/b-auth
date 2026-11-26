@@ -28,7 +28,7 @@ export function App() {
   const [maxReads, setMaxReads] = useState(3);
   const [purpose, setPurpose] = useState("");
   const [bundles, setBundles] = useState<AccessBundle[]>([]);
-  const [receipts, setReceipts] = useState<{ code: string; sites: SiteResult[]; merged?: string; at: number }[]>([]);
+  const [receipts, setReceipts] = useState<{ code: string; sites: SiteResult[]; merged?: string; at: number; pii?: [string, string][] }[]>([]);
   const [live, setLive] = useState<string>("");
   const [now, setNow] = useState(Date.now());
   const [copied, setCopied] = useState("");
@@ -62,6 +62,7 @@ export function App() {
     const b = bundlesRef.current.find((x) => x.code.toLowerCase() === req.code.toLowerCase());
     setLive(`Reading ${b?.tabs.length ?? 0} tab(s) for ${req.code}…`);
     let result: CaptureResult;
+    let piiVals = new Map<string, string>(); // placeholder -> real value, memory only, shown only in this panel
     try {
       if (!b) throw new Error("UNKNOWN_CODE");
       result = await runBundle(b, req.purpose || b.purpose || "", {
@@ -70,6 +71,8 @@ export function App() {
         capture: captureTab,
         log: (m) => { console.log("[bauth]", m); setLive(`${req.code}: ${m}`); },
         stash: (h) => h.forEach((v, k) => handles.set(k, v)),
+        piiMode: bridge.policy?.values.pii_mode ?? "tokenize",
+        stashPii: (m) => { piiVals = new Map(m); },
         recipes: {
           lookup: (tab, cap) => lookupRecipe(tab, cap, bridge.policy?.values ?? null),
           markStale,
@@ -78,7 +81,7 @@ export function App() {
       });
       const used = { ...b, readsUsed: b.readsUsed + 1 };
       setBundles((bs) => bs.map((x) => (x.code === b.code ? used : x)));
-      setReceipts((r) => [{ code: b.code, sites: result.sites, merged: result.merged, at: Date.now() }, ...r]);
+      setReceipts((r) => [{ code: b.code, sites: result.sites, merged: result.merged, at: Date.now(), pii: [...piiVals] }, ...r]);
       setReadTabIds(b.tabs.map((t) => t.tabId));
     } catch (e: any) {
       result = { code: req.code, sites: [], error: e?.code === "NANO_UNAVAILABLE" || /Nano/.test(String(e?.message)) ? `NANO_UNAVAILABLE: ${e.message}` : String(e?.message ?? e) };
@@ -210,6 +213,12 @@ export function App() {
               ))}
             </details>
           ))}
+          {!!r.pii?.length && (
+            <details>
+              <summary>{r.pii.length} personal value(s) the agent saw only as placeholders (shown here only)</summary>
+              <ul className="rules">{r.pii.map(([k, v]) => <li key={k}><code>{`{{pii:${k}}}`}</code> = {v}</li>)}</ul>
+            </details>
+          )}
         </section>
       ))}
     </div>

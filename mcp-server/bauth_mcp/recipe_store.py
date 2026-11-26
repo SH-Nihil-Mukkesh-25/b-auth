@@ -83,7 +83,7 @@ def get(host: str, path: str, fp: str) -> dict:
         if e.code == 404:
             return {"recipe": None, "stale": None, "others": 0}
         raise
-    found, others = None, 0
+    found, others, candidates = None, 0, []
     for doc in listing.get("documents", []):
         fp_doc = doc["name"].rsplit("/", 1)[-1]
         f = _fields(doc)
@@ -91,13 +91,20 @@ def get(host: str, path: str, fp: str) -> dict:
             continue
         if fp_doc == fp:
             found = f
-        else:
-            others += 1
+            continue
+        others += 1
+        if not f.get("stale"):
+            # Recipes for other layouts of the same page: the extension applies one only if every term its rules
+            # refer to is still on the current page (layout drift: counters, tooltips, row counts).
+            c = json.loads(f["recipe"])
+            c.update(fingerprint=fp_doc, model=f.get("model") or "", createdAt=int(f.get("createdAt") or 0))
+            candidates.append(c)
+    candidates = sorted(candidates, key=lambda c: -c["createdAt"])[:5]
     if not found:
-        return {"recipe": None, "stale": None, "others": others}
+        return {"recipe": None, "stale": None, "others": others, "candidates": candidates}
     rec = json.loads(found["recipe"])
     rec.update(model=found.get("model") or "", createdAt=int(found.get("createdAt") or 0))
-    return {"recipe": rec, "stale": found.get("staleReason") if found.get("stale") else None, "others": others}
+    return {"recipe": rec, "stale": found.get("staleReason") if found.get("stale") else None, "others": others, "candidates": candidates}
 
 
 def put(host: str, path: str, fp: str, recipe: dict, skeleton: Any, model: str) -> None:

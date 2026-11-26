@@ -134,3 +134,13 @@ export function parseRecipe(text: string, skel: Skeleton): ParseResult {
   const fields = p.data.fields.map((f) => f.toLowerCase().trim()).filter((f) => t.labels.has(f));
   return { ok: true, recipe: { regions, fields }, dropped };
 }
+
+/**
+ * Layout drift (dashboards change counters, tooltips, open panels, row counts, so the exact fingerprint changes):
+ * a recipe made for another layout of the same page may be used only if EVERY rule still refers to something on
+ * this page, and it has at least one rule.
+ */
+export function compatibleRecipe<R extends RecipeBody>(r: R, skel: Skeleton): R | null {
+  const p = parseRecipe(JSON.stringify({ regions: r.regions, fields: r.fields }), skel);
+  return p.ok && p.dropped === 0 && p.recipe.regions.length > 0 ? { ...r, regions: p.recipe.regions, fields: p.recipe.fields } : null;
+}

@@ -51,8 +51,10 @@ export function pageExtractor(): ExtractResult {
     curParts = [];
     const p = prefix;
     prefix = "";
-    if (!t) return;
-    const line = p + (t.length > MAX_LINE ? t.slice(0, MAX_LINE) + "…" : t);
+    // Empty cells (whitespace-only resize handles and menu buttons in grid headers) leave runs of " | | |".
+    const tc = t.replace(/\|(?:\s*\|)+/g, "|").replace(/^\s*\|\s*/, "").trim();
+    if (!tc) return;
+    const line = p + (tc.length > MAX_LINE ? tc.slice(0, MAX_LINE) + "…" : tc);
     if (lines.length && lines[lines.length - 1] === line) return;
     lines.push(line);
     parts.push(ps);

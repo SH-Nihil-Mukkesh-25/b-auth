@@ -2,6 +2,7 @@ import type { Segment } from "./strip";
 import { detect, looksLikeInjection } from "./detect";
 import { labelFor, type Label } from "./judge";
 import type { Receipt } from "@bauth/shared";
+import type { Pseudonymizer } from "./pseudonym";
 
 declare const brand: unique symbol;
 /** Only enforce() and rescan() can produce this. */
@@ -14,7 +15,7 @@ export interface EnforceResult {
 }
 
 /** T2.5 Enforce (code): detectors override Nano; Nano can only add redaction. */
-export function enforce(segs: Segment[], labels: Map<number, Label>, host: string): EnforceResult {
+export function enforce(segs: Segment[], labels: Map<number, Label>, host: string, pz?: Pseudonymizer): EnforceResult {
   const handles = new Map<string, string>();
   const counters: Record<string, number> = {};
   let shared = 0, redacted = 0, withheld = 0;
@@ -39,8 +40,13 @@ export function enforce(segs: Segment[], labels: Map<number, Label>, host: strin
         const name = `${k}${counters[k] > 1 ? "_" + counters[k] : ""}`;
         handles.set(name, x.value);
         t += `{{secret:${name}}}`;
-      } else t += `[redacted:${x.kind}]`;
-      redacted++; pos = x.end;
+        redacted++;
+      } else {
+        const r = pz ? pz.replace(x.kind, x.value) : `[redacted:${x.kind}]`;
+        if (r !== x.value) redacted++;
+        t += r;
+      }
+      pos = x.end;
     }
     t += s.text.slice(pos);
     // Nano can only add protection: a line it flags is withheld whole, even when detectors already caught part of
@@ -54,11 +60,11 @@ export function enforce(segs: Segment[], labels: Map<number, Label>, host: strin
   return { text: out.join("\n") as CleanedText, handles, receipt: { shared, redacted, withheld, handles: handles.size, notes: [] } };
 }
 
-/** Re-scan arbitrary (e.g. cloud-produced) text: redact any new detector hit. */
-export function rescan(text: string): CleanedText {
+/** Re-scan arbitrary text (tab titles): redact or pseudonymise any detector hit. */
+export function rescan(text: string, pz?: Pseudonymizer): CleanedText {
   let out = "", pos = 0;
   for (const x of detect(text)) {
-    out += text.slice(pos, x.start) + (x.cls === "SECRET" ? "[redacted:secret]" : `[redacted:${x.kind}]`);
+    out += text.slice(pos, x.start) + (x.cls === "SECRET" ? "[redacted:secret]" : pz ? pz.replace(x.kind, x.value) : `[redacted:${x.kind}]`);
     pos = x.end;
   }
   return (out + text.slice(pos)) as CleanedText;

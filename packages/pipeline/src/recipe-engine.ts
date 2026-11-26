@@ -12,6 +12,7 @@
 import type { RawNode, GuardOptions } from "./egress";
 import { classTokens, tokensOf, vocabOf, fullText, LABEL_TAGS, LABEL_ROLES, ROLES } from "./egress";
 import type { RecipeBody } from "./recipe";
+import type { Pseudonymizer } from "./pseudonym";
 
 /** [node id, visible text piece] in document order, one list per extracted line. */
 export type LinePart = [number, string];
@@ -153,7 +154,7 @@ export interface ApplyResult {
  * embedded frames: those always go to Nano). Unmatched pieces mean the line is not fully understood: it goes to Nano.
  */
 export function applyRecipe(
-  lines: string[], parts: (LinePart[] | null)[], ctxs: Map<number, NodeCtx>, recipe: RecipeBody, host: string,
+  lines: string[], parts: (LinePart[] | null)[], ctxs: Map<number, NodeCtx>, recipe: RecipeBody, host: string, pz?: Pseudonymizer,
 ): ApplyResult {
   const regions = recipe.regions.filter((r) => !keepTooBroad(r));
   const ignoredRules = recipe.regions.length - regions.length;
@@ -182,7 +183,12 @@ export function applyRecipe(
         continue;
       }
       let repl = "";
-      if (top.action === "redact") { repl = `[redacted:${top.kind ?? "pii.other"}]`; redacted++; }
+      if (top.action === "redact") {
+        const kind = top.kind ?? "pii.other";
+        repl = pz ? pz.replace(kind, piece) : `[redacted:${kind}]`;
+        if (repl === piece) continue; // a value the user named in the purpose: shown as is
+        redacted++;
+      }
       else if (top.action === "handle") {
         const slug = (top.match.header ?? top.match.label ?? top.kind ?? "secret").replace(/[^a-z0-9]+/g, "_");
         const k = `${h}_${slug}`;

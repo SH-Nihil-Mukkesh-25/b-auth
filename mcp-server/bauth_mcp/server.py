@@ -42,6 +42,12 @@ def render(result: dict) -> str:
             + (f"\n_notes: {'; '.join(r['notes'])}_" if r.get("notes") else "")
             + f"\n\n{s['markdown']}"
         )
+    if any("{{pii:" in s.get("markdown", "") + s.get("title", "") for s in result.get("sites", [])):
+        parts.append(
+            "_Placeholders like {{pii:email_1}} stand for personal data. The same placeholder means the same value "
+            "everywhere in this read, so rows can be matched and counted by it. The real values stay on the user's "
+            "machine; refer to them by placeholder. Values the user named in the purpose appear as is._"
+        )
     if result.get("merged"):
         parts.append("## Merged brief\n" + result["merged"])
     return "\n\n---\n\n".join(parts) or "(no content)"

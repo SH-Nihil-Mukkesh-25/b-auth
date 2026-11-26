@@ -6,6 +6,7 @@ import { judgeChunk, type NanoEngine, type Label } from "./judge";
 import { enforce, rescan, type CleanedText } from "./enforce";
 import type { RawNode } from "./egress";
 import type { Recipe } from "./recipe";
+import { Pseudonymizer, type PiiMode } from "./pseudonym";
 import { applyRecipe, nodeContexts, spotSample, type LinePart, type AppliedLine } from "./recipe-engine";
 
 export interface Capture {
@@ -27,6 +28,11 @@ export interface RecipeLookup {
   extraVocab: string[];
   /** Human-readable reason when recipe is null, e.g. "layout changed since the recipe was made". */
   why?: string;
+  /**
+   * Set when the recipe was made for a slightly different layout (dashboards change counters, tooltips, row counts)
+   * but every term its rules refer to is still on this page. Applied with a doubled spot check.
+   */
+  driftedFrom?: string;
 }
 
 export interface Deps {
@@ -39,6 +45,10 @@ export interface Deps {
   judgeBudgetChars?: number;
   stash: (handles: Map<string, string>) => void;
   log?: (msg: string) => void;
+  /** "tokenize" (default): personal values become stable {{pii:kind_n}} placeholders. "redact": [redacted:kind]. */
+  piiMode?: PiiMode;
+  /** Receives placeholder -> real value (kept in the extension; shown only in the side panel). */
+  stashPii?: (values: Map<string, string>) => void;
   /** Site recipes (CLOUD_RECIPE_PLAN §3.3). Absent: every read takes the full on-device path. */
   recipes?: {
     lookup: (tab: TabRef, cap: Capture) => Promise<RecipeLookup>;
@@ -63,14 +73,14 @@ async function judgeAll(d: Deps, segs: Segment[], purpose: string, labels: Map<n
 interface TabOut { text: CleanedText; handles: Map<string, string>; receipt: Omit<Receipt, "host">; stale?: string }
 
 /** The full on-device path: Nano judges (a budgeted selection of) every line; code enforces. */
-async function nanoPath(segs: Segment[], host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void): Promise<TabOut> {
+async function nanoPath(segs: Segment[], host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void, pz: Pseudonymizer): Promise<TabOut> {
   const { selected, skipped } = selectForJudging(segs, purpose, perTab);
   const notes: string[] = [];
   if (skipped) notes.push(`page is large: judged the ${selected.length} most relevant of ${segs.length} lines; ${skipped} others were left out`);
   L(`${segs.length} lines, judging ${selected.length}`);
   const labels = new Map<number, Label>();
   await judgeAll(d, selected, purpose, labels, L);
-  const r = enforce(segs, labels, host);
+  const r = enforce(segs, labels, host, pz);
   return {
     text: r.text, handles: r.handles,
     receipt: { ...r.receipt, notes: [...notes, ...r.receipt.notes], steps: [
@@ -86,13 +96,16 @@ async function nanoPath(segs: Segment[], host: string, purpose: string, perTab: 
  */
 async function recipePath(
   lines: string[], parts: (LinePart[] | null)[], tree: RawNode, look: RecipeLookup & { recipe: Recipe },
-  host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void,
+  host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void, pz: Pseudonymizer,
 ): Promise<TabOut> {
   const ctxs = nodeContexts(tree, { extraVocab: look.extraVocab });
-  const a = applyRecipe(lines, parts, ctxs, look.recipe, host);
+  const a = applyRecipe(lines, parts, ctxs, look.recipe, host, pz);
   const kept = a.lines.filter((l) => l.cls !== "dropped");
   const toNano = kept.filter((l) => l.cls === "nano" || l.cls === "untrusted").map((l) => ({ n: l.n, text: l.text }));
-  const sample = spotSample(kept, d.recipes!.spotcheckRate, 3, d.recipes!.rand);
+  // A drifted layout gets a doubled spot check (rate x2, at least 5 lines).
+  const sample = look.driftedFrom
+    ? spotSample(kept, Math.min(1, d.recipes!.spotcheckRate * 2), 5, d.recipes!.rand)
+    : spotSample(kept, d.recipes!.spotcheckRate, 3, d.recipes!.rand);
   L(`recipe: ${a.counts.structured} structured, ${a.counts.dropped} dropped, ${toNano.length} to Nano, spot-checking ${sample.length}`);
 
   // Spot check first: if Nano finds personal data or a secret in what the recipe would share as plain data, the
@@ -110,11 +123,11 @@ async function recipePath(
   for (const l of kept) if (l.cls === "structured" && !labels.has(l.n)) labels.set(l.n, { n: l.n, relevance: "KEEP", risk: "NONE" });
 
   const segs: Segment[] = kept.map((l: AppliedLine) => ({ n: l.n, text: l.cls === "untrusted" ? UNTRUSTED + l.text : l.text }));
-  const r = enforce(segs, labels, host);
+  const r = enforce(segs, labels, host, pz);
   const handles = new Map(a.handles);
   for (const [k, v] of r.handles) handles.set(handles.has(k) ? `${k}_d` : k, v);
   const notes = [
-    `recipe applied (layout ${look.fingerprint.slice(0, 12)}, ${look.recipe.model}): ${a.counts.structured} structured line(s) skipped the relevance pass, ` +
+    `recipe applied (layout ${look.fingerprint.slice(0, 12)}${look.driftedFrom ? `, drifted from ${look.driftedFrom.slice(0, 12)}: all ${look.recipe.regions.length} rules still match` : ""}, ${look.recipe.model}): ${a.counts.structured} structured line(s) skipped the relevance pass, ` +
       `${a.counts.dropped} dropped, ${a.counts.untrusted} marked untrusted, ${a.redacted} value(s) protected by the recipe; spot check ${sample.length}/${sample.length} clean`,
   ];
   if (a.ignoredRules) notes.push(`${a.ignoredRules} over-broad keep rule(s) ignored`);
@@ -134,7 +147,9 @@ async function recipePath(
 /** T2.7 Orchestrator. Any Nano failure rejects the whole read. No cloud model is ever called here (plan v3). */
 export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Promise<CaptureResult> {
   const sites: SiteResult[] = [];
+  const pz = new Pseudonymizer(d.piiMode ?? "tokenize", purpose);
   for (const tab of b.tabs) {
+    const echoedBefore = pz.echoed;
     const L = d.log ?? (() => {});
     L(`${tab.host}${tab.url.slice(tab.url.indexOf("/", 8))}: capturing`);
     const cap = await d.capture(tab.tabId);
@@ -148,7 +163,7 @@ export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Prom
     if (d.recipes && cap.lines && cap.parts && cap.tree) {
       const look = await d.recipes.lookup(tab, cap);
       if (look.recipe) {
-        const r = await recipePath(cap.lines, cap.parts, cap.tree, look as RecipeLookup & { recipe: Recipe }, tab.host, purpose, perTab, d, L);
+        const r = await recipePath(cap.lines, cap.parts, cap.tree, look as RecipeLookup & { recipe: Recipe }, tab.host, purpose, perTab, d, L, pz);
         if (r.stale) {
           await d.recipes.markStale(look.recipe, r.stale);
           recipeNote = `recipe stale (${r.stale}); marked stale and fell back to the full on-device path`;
@@ -157,7 +172,7 @@ export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Prom
       } else recipeNote = `recipe not available: ${look.why ?? "none for this layout"}; full on-device path used`;
     }
     if (!out) {
-      out = await nanoPath(segs, tab.host, purpose, perTab, d, L);
+      out = await nanoPath(segs, tab.host, purpose, perTab, d, L, pz);
       if (recipeNote) out.receipt.notes.unshift(recipeNote);
     }
     d.stash(out.handles);
@@ -167,7 +182,10 @@ export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Prom
       out.receipt.notes.push("truncated");
     }
     // Tab titles carry personal data too (e.g. "Inbox - you@mail.com"), so they get the same code-level redaction.
-    sites.push({ host: tab.host, title: rescan(tab.title), markdown: text, receipt: { host: tab.host, ...out.receipt } });
+    const title = rescan(tab.title, pz);
+    if (pz.echoed > echoedBefore) out.receipt.notes.push(`${pz.echoed - echoedBefore} value(s) you named in the purpose shown as is (already known to the agent)`);
+    sites.push({ host: tab.host, title, markdown: text, receipt: { host: tab.host, ...out.receipt } });
   }
+  d.stashPii?.(pz.values);
   return { code: b.code, sites };
 }

@@ -4,7 +4,7 @@
  * value-free identifiers a recipe is stored under); nothing goes to a model here.
  */
 import type { Policy, TabRef } from "@bauth/shared";
-import { buildSkeleton, skeletonHash, parseRecipe, type Capture, type Recipe, type RecipeLookup, type Skeleton } from "@bauth/pipeline";
+import { buildSkeleton, skeletonHash, parseRecipe, compatibleRecipe, type Capture, type Recipe, type RecipeLookup, type Skeleton } from "@bauth/pipeline";
 import { bridge } from "./bridge";
 import * as store from "./recipes";
 
@@ -31,6 +31,10 @@ export async function lookupRecipe(_tab: TabRef, cap: Capture, policy: Policy | 
   }
 
   let sharedOthers = 0;
+  let storeError = "";
+  const candidates: Recipe[] = Object.values(s.recipes)
+    .filter((r) => r.site === skel.host && r.pathTemplate === skel.path && r.fingerprint !== fingerprint && !r.stale)
+    .sort((a, b) => b.createdAt - a.createdAt);
   const sharedAllowed = policy && policy.allow_cloud_recipes !== "off" && !policy.never_send_hosts.includes(host) && bridge.state === "paired";
   if (sharedAllowed) {
     try {
@@ -46,12 +50,21 @@ export async function lookupRecipe(_tab: TabRef, cap: Capture, policy: Policy | 
         return { ...base, recipe: null, why: "the shared recipe did not validate against this page" };
       }
       sharedOthers = res.others ?? 0;
+      for (const c of res.candidates ?? []) {
+        if (candidates.some((x) => x.fingerprint === c.fingerprint)) continue;
+        candidates.push({ regions: c.regions as Recipe["regions"], fields: c.fields as string[], site: skel.host, pathTemplate: skel.path, fingerprint: c.fingerprint, model: c.model, createdAt: c.createdAt });
+      }
     } catch (e: any) {
-      return { ...base, recipe: null, why: `shared recipe store unreachable (${String(e?.message ?? e).slice(0, 60)})` };
+      storeError = `shared recipe store unreachable (${String(e?.message ?? e).slice(0, 60)})`;
     }
   }
+  for (const c of candidates) {
+    const r = compatibleRecipe(c, skel);
+    if (r) return { ...base, recipe: r, driftedFrom: c.fingerprint };
+  }
+  if (storeError) return { ...base, recipe: null, why: storeError };
   const localOthers = Object.keys(s.recipes).filter((k) => k.startsWith(`${skel.host}|${skel.path}|`)).length;
-  if (localOthers || sharedOthers) return { ...base, recipe: null, why: "the page layout changed since its recipe was made (new fingerprint)" };
+  if (localOthers || sharedOthers) return { ...base, recipe: null, why: "the page layout changed since its recipe was made, and its rules no longer all match this page" };
   return { ...base, recipe: null, why: "no recipe for this page yet" };
 }
 

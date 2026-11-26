@@ -21,13 +21,15 @@ export interface Policy {
   spotcheck_rate: number;
   recipe_model: string;
   recipe_model_fallback: string;
+  /** "tokenize": personal values become stable {{pii:…}} placeholders; "redact": [redacted:…]. */
+  pii_mode?: "tokenize" | "redact";
 }
 export type ServerMsg =
   | { type: "hello_ok" }
   | { type: "policy"; values: Policy; source: "remote-config" | "template" | string }
   | { type: "appcheck_token"; id: string; token?: string; expireTimeMillis?: number; error?: string }
   | { type: "capture_request"; id: string; code: string; purpose?: string }
-  | { type: "recipe_result"; id: string; recipe?: { regions: unknown[]; fields: unknown[]; model: string; createdAt: number } | null; stale?: string | null; others?: number; ok?: boolean; error?: string };
+  | { type: "recipe_result"; id: string; recipe?: { regions: unknown[]; fields: unknown[]; model: string; createdAt: number } | null; stale?: string | null; others?: number; candidates?: { regions: unknown[]; fields: unknown[]; fingerprint: string; model: string; createdAt: number }[]; ok?: boolean; error?: string };
 export type ClientMsg =
   | { type: "hello"; pairing: string }
   | { type: "appcheck_request"; id: string; appId: string }

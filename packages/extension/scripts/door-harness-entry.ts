@@ -66,7 +66,7 @@ async function prepare() {
    * This browser has no Gemini Nano, so the judge is a stand-in that flags NOTHING (the worst case: whatever is
    * protected below is protected by the recipe and the code detectors alone). It records what it was asked.
    */
-  async read(models: string[], opts: { recipe?: Recipe; spotFlag?: boolean } = {}) {
+  async read(models: string[], opts: { recipe?: Recipe; spotFlag?: boolean; purpose?: string } = {}) {
     const { ex, skel, v } = await prepare();
     let recipe = opts.recipe;
     let model = "given", ms = 0;
@@ -89,12 +89,14 @@ async function prepare() {
     };
     const handles = new Map<string, string>();
     let staleReason = "";
+    let pii: [string, string][] = [];
     const tab = { tabId: 1, url: ex.url, title: ex.title, host: location.host };
     const t0 = performance.now();
-    const res = await runBundle({ code: "a#1", tabs: [tab], createdAt: 0, expiresAt: Date.now() + 6e5, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false }, "", {
+    const res = await runBundle({ code: "a#1", tabs: [tab], createdAt: 0, expiresAt: Date.now() + 6e5, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false }, opts.purpose ?? "", {
       nano, inputQuota: 9000, maxChars: 100000, judgeBudgetChars: 100000,
       capture: async () => ({ lines: ex.lines, parts: ex.parts, tree: ex.tree, url: ex.url }),
       stash: (h) => h.forEach((val, k) => handles.set(k, val)),
+      stashPii: (m) => { pii = [...m]; },
       recipes: {
         lookup: async () => ({ recipe: recipe!, fingerprint: recipe!.fingerprint, extraVocab: [] }),
         markStale: async (_r, why) => { staleReason = why; },
@@ -104,7 +106,7 @@ async function prepare() {
     return {
       model, recipeMs: ms, readMs: Math.round(performance.now() - t0), recipe, staleReason,
       cloudRequestsDuringRead: sent.length,
-      markdown: res.sites[0].markdown, receipt: res.sites[0].receipt, handleNames: [...handles.keys()],
+      markdown: res.sites[0].markdown, title: res.sites[0].title, pii, receipt: res.sites[0].receipt, handleNames: [...handles.keys()],
       linesTotal: ex.lines.length, linesJudgedByNano: judged.length,
     };
   },

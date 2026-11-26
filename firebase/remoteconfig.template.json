@@ -41,6 +41,13 @@
       },
       "description": "Used when recipe_model fails (429/500/timeout). Live test: 1.7-2.3 s, slightly vaguer recipes.",
       "valueType": "STRING"
+    },
+    "pii_mode": {
+      "defaultValue": {
+        "value": "tokenize"
+      },
+      "description": "tokenize | redact. tokenize: personal values become stable placeholders like {{pii:email_3}}; real values stay in the extension. redact: [redacted:email]. Values the user typed in the purpose are shown as is.",
+      "valueType": "STRING"
     }
   }
 }
