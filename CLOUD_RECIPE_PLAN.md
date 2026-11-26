@@ -62,12 +62,15 @@ If any of these checks fails, **nothing is sent**. The read then falls back to t
 | Page title | Dropped | Titles carry email addresses (seen live in Gmail) |
 | Text the extractor already treats as hidden | Never present | Same extractor as today |
 
-### 2.4 The UI vocabulary
-- A shipped, public list of about 2,000 to 3,000 interface words, such as Name, Email, Phone, Address, Status, Created, Updated, Key, Value, Secret, Token, Password, Amount, Invoice, Deployment, Branch, Commit, Domain, Comment, Reply, From, To, Subject, Settings and Environment.
-- Built once from common UI string sets, then **reviewed by a person**. It lives in the repo as `packages/pipeline/src/vocab.json`.
-- **Not** a general English dictionary. General words appear in content ("Received Payment" was an email subject).
-- Organisations can add words through Remote Config (`vocab_allowlist`). Each addition is reviewed and logged.
-- Even a vocabulary word is only kept in a **label position**. The same word inside a paragraph is still a placeholder.
+### 2.4 The site vocabulary (by provenance, not a word list)
+- *Revised 2026-11-27.* A label phrase, class name or URL segment may be sent only if it is **app template**, and that is decided by **provenance**: it appears in the site's own public app files (the external JS and CSS the page loaded), fetched again **without cookies**. Anything anyone can download without logging in is not one user's data.
+- Code: `extension/src/public-text.ts` runs in the page, gets the page's own candidates, and returns only the ones it matched. `pipeline/src/site-vocab.ts` turns that into the gate that both `buildSkeleton` and `verifySkeleton` use.
+- Matching is on the **whole phrase**, with numbers as wildcards ("3 comments" → "# comments"). "Billing dashboard" is withheld even if "Billing" and "Dashboard" both appear in the code. URL segments count only inside route-like strings ("/settings/:id").
+- Skipped as not public: login redirects (HTML), API paths, URLs carrying long tokens, inline `<style>`.
+- Labels that are not confirmed become `⟨label⟩`. Each text instead carries a **value type** computed locally (`email`, `date`, `money`, `name`, …), so Gemini can still write rules for those columns (`{ tag: "td", type: "name" } → redact`).
+- Organisations can still add words for internal apps through Remote Config (`vocab_allowlist`).
+- Measured live (same code as shipped): GitHub issues 15 interface labels confirmed, 0 issue titles; AG Grid 8 interface labels confirmed, data values (`draft`, `paid`, `sent`) withheld, 242 of 301 class names confirmed. The earlier hand-curated list let through GitHub's data label `bug` and AG Grid's data values, and missed 9 of 26 GitHub interface labels.
+- Residual risk, documented: a data label that is *exactly* a string in the site's public code (a customer called "Open") would be sent. On server-rendered sites with little JavaScript, most labels stay withheld and recipes lean on value types.
 
 ### 2.5 The egress guard (code, not trust)
 `packages/pipeline/src/egress.ts`:

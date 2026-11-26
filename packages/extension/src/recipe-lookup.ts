@@ -7,6 +7,7 @@ import type { Policy, TabRef } from "@bauth/shared";
 import { buildSkeleton, skeletonHash, parseRecipe, compatibleRecipe, type Capture, type Recipe, type RecipeLookup, type Skeleton } from "@bauth/pipeline";
 import { bridge } from "./bridge";
 import * as store from "./recipes";
+import { siteVocabFor } from "./site-vocab";
 
 /** Everything stored (locally or in Firestore) is untrusted: re-parse it against the CURRENT page's skeleton. */
 function revalidate(r: Recipe, skel: Skeleton): Recipe | null {
@@ -14,14 +15,17 @@ function revalidate(r: Recipe, skel: Skeleton): Recipe | null {
   return p.ok ? { ...r, regions: p.recipe.regions, fields: p.recipe.fields } : null;
 }
 
-export async function lookupRecipe(_tab: TabRef, cap: Capture, policy: Policy | null): Promise<RecipeLookup> {
+export async function lookupRecipe(tab: TabRef, cap: Capture, policy: Policy | null): Promise<RecipeLookup> {
   const s = await store.load();
   const host = new URL(cap.url).hostname.toLowerCase();
-  const extraVocab = [...(policy?.vocab_allowlist ?? []), ...(s.words[host] ?? [])];
+  const extraVocab = [...(policy?.vocab_allowlist ?? [])];
   if (!cap.tree) return { recipe: null, fingerprint: "", extraVocab, why: "no page structure captured" };
-  const skel = buildSkeleton(cap.tree, cap.url, { extraVocab });
+  // Same site vocabulary as the consent screen used, so the layout fingerprint matches the recipe's.
+  const sv = await siteVocabFor(tab.tabId, cap.tree, cap.url).catch(() => undefined);
+  const site = sv ? { phrases: sv.phrases, classes: sv.classes, segments: sv.segments } : undefined;
+  const skel = buildSkeleton(cap.tree, cap.url, { site, extraVocab });
   const fingerprint = await skeletonHash(skel);
-  const base = { fingerprint, extraVocab };
+  const base = { fingerprint, extraVocab, site };
 
   const local = s.recipes[store.recipeKey(skel.host, skel.path, fingerprint)];
   if (local?.stale) return { ...base, recipe: null, why: `the recipe for this layout is marked stale (${local.stale})` };

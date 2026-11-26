@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import type { Policy } from "@bauth/shared";
 import {
-  buildSkeleton, verifySkeleton, isVerified, rawStrings, skeletonHash, renderSkeleton, candidateWords, proposeWords,
+  buildSkeleton, verifySkeleton, isVerified, rawStrings, skeletonHash, renderSkeleton,
   parseRecipe, type Skeleton, type VerifiedSkeleton, type Recipe,
 } from "@bauth/pipeline";
 import { bridge } from "./bridge";
 import { captureStructure } from "./capture";
-import { nanoEngine } from "./ai";
+import { siteVocabFor, type SiteVocabInfo } from "./site-vocab";
 import { requestRecipe } from "./cloud-door";
 import * as store from "./recipes";
 import { firebaseConfigured } from "./firebase.config";
@@ -14,7 +14,7 @@ import { firebaseConfigured } from "./firebase.config";
 type Tab = { id: number; title: string; url: string; host: string };
 interface Card {
   tabId: number; host: string; skel: Skeleton; verified: VerifiedSkeleton | null; reason: string;
-  view: string; json: string; hash: string; candidates: string[]; proposed: string[]; ticked: Set<string>;
+  view: string; json: string; hash: string; vocab: SiteVocabInfo; withheld: number;
   blocked: string; status: string; recipe?: Recipe; dropped?: number;
 }
 
@@ -22,7 +22,7 @@ interface Card {
  * Consent screen (CLOUD_RECIPE_PLAN §2.6). Shows the exact payload before anything is sent; nothing leaves without
  * a click (policy "ask"). Every send is logged locally.
  */
-export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Tab[]; paired: boolean; readTabIds: number[]; nanoReady: boolean }) {
+export function CloudRecipes({ tabs, paired, readTabIds }: { tabs: Tab[]; paired: boolean; readTabIds: number[] }) {
   const [policy, setPolicy] = useState<{ values: Policy; source: string } | null>(bridge.policy);
   const [pick, setPick] = useState<number | "">("");
   const [card, setCard] = useState<Card | null>(null);
@@ -49,15 +49,17 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
       const s = await store.load();
       const ex = await captureStructure(tabId);
       const host = new URL(ex.url).hostname;
-      const extra = [...(p?.vocab_allowlist ?? []), ...(s.words[host] ?? [])];
-      const skel = buildSkeleton(ex.tree, ex.url, { extraVocab: extra });
-      const v = verifySkeleton(skel, [...rawStrings(ex.tree), ...ex.lines, ex.url, ex.title], { extraVocab: extra });
+      const extra = [...(p?.vocab_allowlist ?? [])];
+      // Which labels/classes/routes the site's own public app files confirm as template (fetched without cookies).
+      const vocab = await siteVocabFor(tabId, ex.tree, ex.url);
+      const guard = { site: { phrases: vocab.phrases, classes: vocab.classes, segments: vocab.segments }, extraVocab: extra };
+      const skel = buildSkeleton(ex.tree, ex.url, guard);
+      const v = verifySkeleton(skel, [...rawStrings(ex.tree), ...ex.lines, ex.url, ex.title], guard);
       const json = JSON.stringify(skel);
       const hash = await skeletonHash(skel);
-      const cands = candidateWords(ex.tree, extra);
       const c: Card = {
         tabId, host, skel, verified: isVerified(v) ? v : null, reason: isVerified(v) ? "" : v.reason,
-        view: renderSkeleton(skel), json, hash, candidates: cands, proposed: [], ticked: new Set(),
+        view: renderSkeleton(skel), json, hash, vocab, withheld: (json.match(/⟨label⟩/g) ?? []).length,
         blocked: blockedReason(host), status: "",
       };
       let existing: Recipe | undefined = s.recipes[store.recipeKey(skel.host, skel.path, hash)];
@@ -76,10 +78,6 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
         } else if (res?.others) c.status = "The layout changed since this page's recipe was made, so a new recipe is needed.";
       }
       setCard(c);
-      if (nanoReady && cands.length) {
-        const proposed = await proposeWords(nanoEngine, cands);
-        setCard((cur) => (cur && cur.hash === hash ? { ...cur, proposed } : cur));
-      }
       if (autoSend && !c.blocked && c.verified && !existing) await send(c);
     } catch (e: any) {
       setCard(null);
@@ -124,11 +122,6 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
     setCard({ ...c, status: `Kept local. Nothing was sent; ${c.host} will not be offered again.` });
   }
 
-  async function applyWords(c: Card) {
-    await store.approveWords(c.host, [...c.ticked]);
-    await prepare(c.tabId);
-  }
-
   const httpTabs = tabs.filter((t) => /^https?:/.test(t.url));
   return (
     <section className="card">
@@ -153,22 +146,12 @@ export function CloudRecipes({ tabs, paired, readTabIds, nanoReady }: { tabs: Ta
           </div>
           <pre className="payload">{showJson ? card.json : card.view}</pre>
 
-          {card.proposed.length > 0 && (
-            <div>
-              <p className="muted">On-device Nano suggests these label words are interface terms. They are withheld unless you tick them (remembered for {card.host} only):</p>
-              {card.proposed.map((w) => (
-                <label key={w} className="chip">
-                  <input type="checkbox" checked={card.ticked.has(w)} onChange={() => {
-                    const t = new Set(card.ticked); t.has(w) ? t.delete(w) : t.add(w); setCard({ ...card, ticked: t });
-                  }} /> {w}
-                </label>
-              ))}
-              <button disabled={!card.ticked.size} onClick={() => applyWords(card)}>Allow ticked words and rebuild</button>
-            </div>
-          )}
-          {!card.proposed.length && card.candidates.length > 0 && (
-            <p className="muted">{card.candidates.length} label word(s) are withheld as ⟨label⟩{nanoReady ? " (Nano did not suggest any as interface terms)" : ""}.</p>
-          )}
+          <p className="muted">
+            Site vocabulary: {card.vocab.phrases.length} label(s), {card.vocab.classes.length} class name(s) and {card.vocab.segments.length} route
+            segment(s) were confirmed as interface text in {card.vocab.stats.files} public app file(s) of this site, read without cookies
+            ({(card.vocab.stats.bytes / 1e6).toFixed(1)} MB, {card.vocab.stats.ms} ms). {card.withheld} label(s) are not in those files, so they are
+            withheld as ⟨label⟩; Gemini sees only the value type of what they describe.
+          </p>
 
           {!card.recipe && (
             <div className="row">

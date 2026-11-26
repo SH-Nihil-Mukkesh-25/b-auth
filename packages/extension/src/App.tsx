@@ -198,7 +198,7 @@ export function App() {
         </section>
       ))}
 
-      <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} nanoReady={nano.state === "ready"} />
+      <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} />
 
       {receipts.map((r) => (
         <section className="card" key={r.at}>

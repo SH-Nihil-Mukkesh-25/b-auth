@@ -10,7 +10,8 @@
  * rule such as { header: "name" } -> redact replaces exactly the Name cell of a table row, not the whole row.
  */
 import type { RawNode, GuardOptions } from "./egress";
-import { classTokens, tokensOf, vocabOf, fullText, LABEL_TAGS, LABEL_ROLES, ROLES } from "./egress";
+import { gateOf, keptClassTokens, fullText, LABEL_TAGS, LABEL_ROLES, ROLES, HASH_TOKEN } from "./egress";
+import { valueType, type Gate } from "./site-vocab";
 import type { RecipeBody } from "./recipe";
 import type { Pseudonymizer } from "./pseudonym";
 
@@ -35,10 +36,8 @@ const isHeaderCell = (n: RawNode) => n.t === "th" || n.r?.toLowerCase() === "col
 const isLabelEl = (n: RawNode) => LABEL_TAGS.has(n.t) || LABEL_ROLES.has(n.r?.toLowerCase() ?? "");
 
 /** Same normalisation the skeleton uses for labels, so recipe terms and read-time terms compare equal. */
-function normLabel(text: string, vocab: ReadonlySet<string>): string | undefined {
-  const toks = tokensOf(text);
-  if (!toks.length) return undefined;
-  return toks.every((t) => vocab.has(t)) ? toks.join(" ") : undefined; // withheld labels can never be matched
+function normLabel(text: string, gate: Gate): string | undefined {
+  return gate.label(text); // withheld labels can never be matched
 }
 
 function rowsOf(table: RawNode): RawNode[] {
@@ -73,7 +72,7 @@ type Inherited = { header?: string; label?: string; isLabel?: boolean; row?: { c
 
 /** Structural context for every node id in the captured tree. Local only (the tree contains real values). */
 export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, NodeCtx> {
-  const vocab = vocabOf(opts);
+  const gate = gateOf(opts);
   const out = new Map<number, NodeCtx>();
   const headersFor = new Map<RawNode, (string | undefined)[]>();
 
@@ -97,15 +96,15 @@ export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, No
     };
     const role = n.r?.trim().toLowerCase();
     if (role && ROLES.has(role)) ctx.roles.add(role);
-    if (n.c) for (const t of classTokens(n.c)) if (vocab.has(t)) ctx.classes.add(t);
+    if (n.c) for (const t of keptClassTokens(n.c, gate)) if (t !== HASH_TOKEN) ctx.classes.add(t);
     if (isLabelEl(n)) ctx.isLabel = true;
-    else if (n.a && !isCell(n)) { const l = normLabel(n.a, vocab); ctx.label = l; ctx.header = undefined; }
+    else if (n.a && !isCell(n)) { const l = normLabel(n.a, gate); ctx.label = l; ctx.header = undefined; }
     if (n.i !== undefined) out.set(n.i, ctx);
 
     if (isTable(n)) {
       const rows = rowsOf(n);
       const head = rows.find((r) => { const cs = cellsOf(r); return cs.length > 0 && cs.every(isHeaderCell); });
-      headersFor.set(n, head ? cellsOf(head).map((c) => normLabel(fullText(c), vocab)) : []);
+      headersFor.set(n, head ? cellsOf(head).map((c) => normLabel(fullText(c), gate)) : []);
       currentTable.push(n);
       try { visitKids(n, ctx, undefined); } finally { currentTable.pop(); }
       return;
@@ -123,7 +122,7 @@ export function nodeContexts(tree: RawNode, opts?: GuardOptions): Map<number, No
     let pending: string | undefined;
     for (const c of n.k ?? []) {
       if (isLabelEl(c) && !isCell(c)) {
-        pending = normLabel(fullText(c), vocab);
+        pending = normLabel(fullText(c), gate);
         visit(c, ctx, { header: ctx.header, label: ctx.label, isLabel: ctx.isLabel, row });
       } else visit(c, ctx, { header: ctx.header, label: row ? ctx.label : pending ?? ctx.label, isLabel: ctx.isLabel, row });
     }
@@ -141,8 +140,10 @@ const STRENGTH = { keep: 0, untrusted: 1, redact: 2, handle: 3, drop: 4 } as con
 const BROAD = new Set(["html", "body", "main", "div", "span", "section", "article", "x-custom", "p", "ul", "ol", "table", "tbody", "form"]);
 export const FREE_TEXT_CHARS = 120;
 
-export function regionMatches(r: Region, ctx: NodeCtx): boolean {
+export function regionMatches(r: Region, ctx: NodeCtx, pieceType?: string): boolean {
   const m = r.match;
+  // Value type of this piece, computed locally the same way as in the skeleton ("type:email" etc.).
+  if (m.type && pieceType !== m.type) return false;
   if (m.tag && !ctx.tags.has(m.tag)) return false;
   if (m.role && !ctx.roles.has(m.role)) return false;
   if (m.classToken && !ctx.classes.has(m.classToken)) return false;
@@ -153,7 +154,11 @@ export function regionMatches(r: Region, ctx: NodeCtx): boolean {
   }
   return true;
 }
-const keepTooBroad = (r: Region) => r.action === "keep" && !r.match.header && !r.match.label && !r.match.classToken && !r.match.role && (!r.match.tag || BROAD.has(r.match.tag));
+/** Value types that are structured data on their own; "keep by type" is only honoured for these. */
+const STRUCTURED_TYPES = new Set(["date", "time", "money", "percent", "number", "id"]);
+const keepTooBroad = (r: Region) =>
+  r.action === "keep" && !r.match.header && !r.match.label && !r.match.classToken && !r.match.role &&
+  (!r.match.tag || BROAD.has(r.match.tag)) && !(r.match.type && STRUCTURED_TYPES.has(r.match.type));
 
 export type LineClass = "dropped" | "structured" | "untrusted" | "nano";
 export interface AppliedLine { n: number; text: string; cls: LineClass; keepPieces: number }
@@ -189,7 +194,8 @@ export function applyRecipe(
     let wholeLine: string | null = null;
     for (const [id, piece] of ps) {
       const ctx = ctxs.get(id);
-      const hits = ctx ? regions.filter((r) => regionMatches(r, ctx)) : [];
+      const pt = valueType(piece);
+      const hits = ctx ? regions.filter((r) => regionMatches(r, ctx, pt)) : [];
       if (!hits.length) { allCovered = false; allDropped = false; continue; }
       const top = hits.reduce((a, b) => (STRENGTH[b.action] > STRENGTH[a.action] ? b : a));
       if (hits.some((r) => r.action === "untrusted")) untrusted = true;

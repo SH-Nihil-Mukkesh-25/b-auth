@@ -9,7 +9,7 @@
  * (requestRecipe) cannot be handed anything else.
  */
 import { z } from "zod";
-import vocabFile from "./vocab.json";
+import { makeGate, valueType, TYPES, type Gate, type SiteVocab } from "./site-vocab";
 
 // ---------- raw page tree (local only: produced by the in-page extractor, contains real values) ----------
 export interface RawNode {
@@ -26,8 +26,8 @@ export interface RawNode {
 export interface SkelNode {
   t: string; // tag from TAGS, or "x-custom"
   r?: string; // role from ROLES
-  c?: string[]; // class tokens from vocab, or "⟨h⟩"
-  l?: string; // label: vocab words only, else "⟨label⟩"
+  c?: string[]; // tokens of class names confirmed in the site's public files, or "⟨h⟩"
+  l?: string; // label: a phrase confirmed in the site's public files (numbers as "#"), else "⟨label⟩"
   x?: string; // text shape token
   n?: Bucket; // repetition bucket when siblings were collapsed
   k?: SkelNode[];
@@ -41,7 +41,6 @@ export type Bucket = "2-5" | "6-20" | "21-100" | "100+";
 const BUCKETS = ["2-5", "6-20", "21-100", "100+"] as const;
 
 // ---------- closed vocabularies ----------
-const VOCAB_BASE: ReadonlySet<string> = new Set((vocabFile as { words: string[] }).words);
 export const TAGS: ReadonlySet<string> = new Set(
   ("html body div span p a b i em strong small u s mark code pre kbd samp var sub sup br hr blockquote q cite abbr time " +
     "address h1 h2 h3 h4 h5 h6 header footer main nav aside section article figure figcaption details summary dialog menu " +
@@ -56,14 +55,14 @@ export const ROLES: ReadonlySet<string> = new Set(
     "status switch tab table tablist tabpanel term textbox timer toolbar tooltip tree treegrid treeitem").split(" "),
 );
 /** Words that only the skeleton grammar itself uses. */
-const GRAMMAR: ReadonlySet<string> = new Set(["text", "len", "has", "digits", "label", "seg", "xl", "custom", "host", "path", "root"]);
+const GRAMMAR: ReadonlySet<string> = new Set(["text", "len", "has", "digits", "label", "seg", "xl", "custom", "host", "path", "root", "type", ...TYPES]);
 export const LABEL_TAGS = new Set(["th", "label", "dt", "legend", "caption", "summary", "h1", "h2", "h3", "h4", "h5", "h6"]);
 export const LABEL_ROLES = new Set(["columnheader", "rowheader", "heading"]);
 const INLINE_FLATTEN = new Set(["b", "i", "em", "strong", "small", "u", "s", "mark", "code", "kbd", "samp", "var", "sub", "sup", "abbr", "cite", "q", "time"]);
 
 export const HASH_TOKEN = "⟨h⟩";
 export const LABEL_PLACEHOLDER = "⟨label⟩";
-const TEXT_RE = /^⟨text len:(S|M|L|XL)( has:(digits|@|digits,@))?⟩$/;
+const TEXT_RE = new RegExp(`^⟨text len:(S|M|L|XL)( has:(digits|@|digits,@))?( type:(${TYPES.join("|")}))?⟩$`);
 
 /**
  * URL path segments are kept only if they are known ROUTE words. Vocabulary alone is not enough: "my-team" or
@@ -78,11 +77,22 @@ export const ROUTES: ReadonlySet<string> = new Set(
     "edit new view details history audit-log audit preferences organization organizations org orgs workspace workspaces").split(" "),
 );
 
-export interface GuardOptions { extraVocab?: string[]; maxBytes?: number; maxDepth?: number }
-export const vocabOf = (o?: GuardOptions) => (o?.extraVocab?.length ? new Set([...VOCAB_BASE, ...o.extraVocab.map((w) => w.toLowerCase())]) : VOCAB_BASE);
-
-/** True if a single lowercase token is in the shipped vocabulary. */
-export const isVocab = (t: string) => VOCAB_BASE.has(t);
+export interface GuardOptions {
+  /** What the site's own public files confirm as template (labels, classes, routes). See site-vocab.ts. */
+  site?: SiteVocab;
+  /** Organisation allowlist (Remote Config vocab_allowlist): words an org reviewed for its own apps. */
+  extraVocab?: string[];
+  maxBytes?: number;
+  maxDepth?: number;
+}
+const gateCache = new WeakMap<GuardOptions, Gate>();
+/** The allow decision for these options (shared by build, verify and the recipe engine, so they always agree). */
+export function gateOf(o?: GuardOptions): Gate {
+  if (!o) return makeGate();
+  let g = gateCache.get(o);
+  if (!g) { g = makeGate(o.site, o.extraVocab); gateCache.set(o, g); }
+  return g;
+}
 
 // ---------- helpers ----------
 export const tokensOf = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -93,11 +103,13 @@ const looksHashed = (t: string) => t.length >= 5 && /\d/.test(t) && /[a-z]/.test
 
 const lenBucket = (n: number) => (n <= 40 ? "S" : n <= 200 ? "M" : n <= 1000 ? "L" : "XL");
 const LEN_ORDER = ["S", "M", "L", "XL"];
+/** Shape of a text: length bucket, has-flags, and its value type (computed locally; only the type name leaves). */
 export function textShape(s: string): string | undefined {
   const t = s.replace(/\s+/g, " ").trim();
   if (!t) return undefined;
   const has = [/\d/.test(t) ? "digits" : "", t.includes("@") ? "@" : ""].filter(Boolean).join(",");
-  return `⟨text len:${lenBucket(t.length)}${has ? ` has:${has}` : ""}⟩`;
+  const ty = valueType(t);
+  return `⟨text len:${lenBucket(t.length)}${has ? ` has:${has}` : ""}${ty ? ` type:${ty}` : ""}⟩`;
 }
 function mergeShapes(a?: string, b?: string): string | undefined {
   if (!a) return b;
@@ -106,19 +118,26 @@ function mergeShapes(a?: string, b?: string): string | undefined {
   const len = LEN_ORDER[Math.max(LEN_ORDER.indexOf(pa[1]), LEN_ORDER.indexOf(pb[1]))];
   const flags = new Set([...(pa[3]?.split(",") ?? []), ...(pb[3]?.split(",") ?? [])]);
   const has = ["digits", "@"].filter((f) => flags.has(f)).join(",");
-  return `⟨text len:${len}${has ? ` has:${has}` : ""}⟩`;
+  const ta = pa[5], tb = pb[5];
+  const ty = ta && tb ? (ta === tb ? ta : "mixed") : ta || tb;
+  return `⟨text len:${len}${has ? ` has:${has}` : ""}${ty ? ` type:${ty}` : ""}⟩`;
 }
 export function bucket(n: number): Bucket | undefined {
   return n <= 1 ? undefined : n <= 5 ? "2-5" : n <= 20 ? "6-20" : n <= 100 ? "21-100" : "100+";
 }
 
-/** Host + path template. Numbers/uuids -> :id, segments not fully made of vocab words -> :seg. Query/fragment dropped. */
-export function urlTemplate(url: string, _opts?: GuardOptions): { host: string; path: string } {
+/**
+ * Host + path template. Numbers/uuids -> :id; a segment is kept only if it is a known route word or appears in the
+ * site's public files (a route definition), else :seg ("my-team" is a name a user chose). Query/fragment dropped.
+ */
+export function urlTemplate(url: string, opts?: GuardOptions): { host: string; path: string } {
   const u = new URL(url);
+  const gate = gateOf(opts);
   const segs = u.pathname.split("/").filter(Boolean).map((seg) => {
     const s = decodeURIComponent(seg).toLowerCase();
     if (/\d/.test(s) || /^[0-9a-f-]{16,}$/.test(s)) return ":id";
-    return ROUTES.has(s) ? s : ":seg";
+    if (!/^[a-z-]+$/.test(s)) return ":seg";
+    return ROUTES.has(s) || gate.segmentOk(s) ? s : ":seg";
   });
   return { host: u.hostname.toLowerCase(), path: "/" + segs.join("/") };
 }
@@ -128,27 +147,32 @@ export function fullText(n: RawNode): string {
   return [...(n.x ?? []), ...(n.k ?? []).map(fullText)].join(" ");
 }
 
-function buildNode(n: RawNode, vocab: ReadonlySet<string>): SkelNode {
+/** Class tokens to send for one class attribute: tokens of class names confirmed as template; hash-like -> ⟨h⟩. */
+export function keptClassTokens(cls: string, gate: Gate): string[] {
+  const kept = new Set<string>();
+  for (const name of cls.split(/\s+/).filter(Boolean)) {
+    const toks = classTokens(name);
+    if (gate.classOk(name)) toks.forEach((t) => kept.add(looksHashed(t) ? HASH_TOKEN : t));
+    else if (toks.some(looksHashed)) kept.add(HASH_TOKEN);
+  }
+  return [...kept].sort();
+}
+
+function buildNode(n: RawNode, gate: Gate): SkelNode {
   const tag = TAGS.has(n.t) ? n.t : "x-custom";
   const out: SkelNode = { t: tag };
   const role = n.r?.trim().toLowerCase();
   if (role && ROLES.has(role)) out.r = role;
 
   if (n.c) {
-    const toks = classTokens(n.c);
-    const kept = new Set<string>();
-    for (const t of toks) {
-      if (vocab.has(t)) kept.add(t);
-      else if (looksHashed(t)) kept.add(HASH_TOKEN);
-    }
-    if (kept.size) out.c = [...kept].sort();
+    const kept = keptClassTokens(n.c, gate);
+    if (kept.length) out.c = kept;
   }
 
   const isLabel = LABEL_TAGS.has(n.t) || (out.r !== undefined && LABEL_ROLES.has(out.r));
   if (isLabel || n.a) {
     const src = isLabel ? fullText(n) : n.a!;
-    const toks = tokensOf(src);
-    if (toks.length) out.l = toks.every((t) => vocab.has(t)) ? toks.join(" ") : LABEL_PLACEHOLDER;
+    if (tokensOf(src).length) out.l = gate.label(src) ?? LABEL_PLACEHOLDER;
     if (isLabel) return out; // a label's own content is represented by the label only
   }
 
@@ -159,7 +183,7 @@ function buildNode(n: RawNode, vocab: ReadonlySet<string>): SkelNode {
     if (INLINE_FLATTEN.has(c.t) && !c.r && !c.c) {
       texts.push(...(c.x ?? []));
       (c.k ?? []).forEach(visit);
-    } else kids.push(buildNode(c, vocab));
+    } else kids.push(buildNode(c, gate));
   };
   (n.k ?? []).forEach(visit);
   const shape = textShape(texts.join(" "));
@@ -226,14 +250,13 @@ function collapseRepeats(kids: SkelNode[]): SkelNode[] {
  */
 function finalize(n: SkelNode, inRepeat: boolean): void {
   const rep = inRepeat || n.n !== undefined;
-  if (!rep && n.x) n.x = n.x.replace(/ has:[^⟩]+/, "");
+  if (!rep && n.x) n.x = n.x.replace(/ has:[^ ⟩]+/, "");
   n.k?.forEach((c) => finalize(c, rep));
 }
 
 export function buildSkeleton(tree: RawNode, url: string, opts?: GuardOptions): Skeleton {
-  const vocab = vocabOf(opts);
   const { host, path } = urlTemplate(url, opts);
-  const root = buildNode(tree, vocab);
+  const root = buildNode(tree, gateOf(opts));
   finalize(root, false);
   return { v: 1, host, path, root };
 }
@@ -241,14 +264,13 @@ export function buildSkeleton(tree: RawNode, url: string, opts?: GuardOptions): 
 // ---------- verify ----------
 export type Reject = { ok: false; reason: string };
 
-function schemaFor(vocab: ReadonlySet<string>) {
-  const word = (w: string) => vocab.has(w);
+function schemaFor(gate: Gate) {
   const node: z.ZodType<SkelNode> = z.lazy(() =>
     z.object({
       t: z.string().refine((t) => TAGS.has(t), "unknown tag"),
       r: z.string().refine((r) => ROLES.has(r), "unknown role").optional(),
-      c: z.array(z.string().refine((c) => c === HASH_TOKEN || word(c), "class token not in vocabulary")).optional(),
-      l: z.string().refine((l) => l === LABEL_PLACEHOLDER || (l.length > 0 && l.split(" ").every(word)), "label not in vocabulary").optional(),
+      c: z.array(z.string().refine((c) => c === HASH_TOKEN || gate.tokens.has(c), "class token not confirmed")).optional(),
+      l: z.string().refine((l) => l === LABEL_PLACEHOLDER || gate.labelOk(l), "label not confirmed").optional(),
       x: z.string().regex(TEXT_RE, "bad text token").optional(),
       n: z.enum(BUCKETS).optional(),
       k: z.array(node).optional(),
@@ -258,7 +280,7 @@ function schemaFor(vocab: ReadonlySet<string>) {
     v: z.literal(1),
     host: z.string().regex(/^[a-z0-9.-]{1,253}$/, "bad host"),
     path: z.string().regex(/^\/[a-z:/-]*$/, "bad path").refine(
-      (p) => p.split("/").filter(Boolean).every((s) => s === ":id" || s === ":seg" || ROUTES.has(s)),
+      (p) => p.split("/").filter(Boolean).every((s) => s === ":id" || s === ":seg" || ROUTES.has(s) || gate.segmentOk(s)),
       "path segment not a known route",
     ),
     root: node,
@@ -272,11 +294,11 @@ function depthOf(n: SkelNode): number {
 /**
  * Verify before any send. pageTexts = every visible text line plus every raw attribute string the capture saw
  * (class names, aria-labels, url, title). Any page token (3+ chars) that appears in the serialised skeleton
- * outside the host field and is not an approved vocabulary/grammar word rejects the whole payload.
+ * outside the host field and is not confirmed template text or a grammar word rejects the whole payload.
  */
 export function verifySkeleton(skel: Skeleton, pageTexts: string[], opts?: GuardOptions): VerifiedSkeleton | Reject {
-  const vocab = vocabOf(opts);
-  const parsed = schemaFor(vocab).safeParse(skel);
+  const gate = gateOf(opts);
+  const parsed = schemaFor(gate).safeParse(skel);
   if (!parsed.success) return { ok: false, reason: `schema: ${parsed.error.issues[0]?.message ?? "invalid"}` };
   const json = JSON.stringify({ ...skel, host: "" });
   if (json.length > (opts?.maxBytes ?? 30_000)) return { ok: false, reason: `too large (${json.length} bytes)` };
@@ -284,16 +306,19 @@ export function verifySkeleton(skel: Skeleton, pageTexts: string[], opts?: Guard
 
   const pageTokens = new Set(pageTexts.flatMap(tokensOf).filter((t) => t.length >= 3));
   const routeTokens = new Set([...ROUTES].flatMap((r) => r.split("-")));
-  const allowed = (t: string) => vocab.has(t) || TAGS.has(t) || ROLES.has(t) || GRAMMAR.has(t) || routeTokens.has(t);
+  const allowed = (t: string) => gate.tokens.has(t) || TAGS.has(t) || ROLES.has(t) || GRAMMAR.has(t) || routeTokens.has(t);
   const leaks = [...new Set(tokensOf(json))].filter((t) => t.length >= 3 && pageTokens.has(t) && !allowed(t));
   if (leaks.length) return { ok: false, reason: `page tokens in payload: ${leaks.length}` };
   return skel as VerifiedSkeleton;
 }
 export const isVerified = (v: VerifiedSkeleton | Reject): v is VerifiedSkeleton => !("ok" in v);
 
-/** Canonical JSON + SHA-256 (WebCrypto; available in browsers and Node 18+). */
+/**
+ * Layout fingerprint: canonical JSON + SHA-256 (WebCrypto; browsers and Node 18+). Value types are left out: they
+ * come from the values (a column may read "word" today and "name" tomorrow), and the fingerprint names a layout.
+ */
 export async function skeletonHash(s: Skeleton): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(s));
+  const bytes = new TextEncoder().encode(JSON.stringify(s).replace(/ type:[a-z]+/g, ""));
   const d = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

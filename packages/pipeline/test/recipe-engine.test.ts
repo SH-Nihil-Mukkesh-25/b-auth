@@ -14,6 +14,8 @@ function el(t: string, o: { r?: string; c?: string; a?: string; x?: string } = {
   return n;
 }
 const textOf = (n: RawNode) => n.x?.[0] ?? "";
+/** What this test site's public app files confirm as template (in the extension: public-text.ts). */
+const G = { site: { phrases: ["name", "email", "plan", "notes", "key", "comment", "customers"], classes: ["row", "customer-row", "comment", "table", "customers-table"], segments: [] } };
 interface Page { tree: RawNode; lines: string[]; parts: LinePart[][] }
 function page(blocks: RawNode[][], body: RawNode): Page {
   // blocks: each entry becomes one line; several nodes in one block are joined like table cells ("a | b").
@@ -83,7 +85,7 @@ async function read(p: Page, recipe: RecipeBody | null, opts: { rate?: number; s
   const stale: string[] = [];
   const handles = new Map<string, string>();
   const cap: Capture = { lines: p.lines, parts: p.parts, tree: p.tree, url: URL_ };
-  const fp = await skeletonHash(buildSkeleton(p.tree, URL_));
+  const fp = await skeletonHash(buildSkeleton(p.tree, URL_, G));
   const res = await runBundle(bundle(URL_), "", {
     nano: fakeNano, inputQuota: 9000, maxChars: 1e6, judgeBudgetChars: 1e6,
     capture: async () => cap,
@@ -91,7 +93,7 @@ async function read(p: Page, recipe: RecipeBody | null, opts: { rate?: number; s
     recipes: recipe ? {
       lookup: async (): Promise<RecipeLookup> => ({
         recipe: { ...recipe, site: "app.example.com", pathTemplate: "/customers", fingerprint: fp, model: "test", createdAt: 0 } as Recipe,
-        fingerprint: fp, extraVocab: [],
+        fingerprint: fp, extraVocab: [], site: G.site,
       }),
       markStale: async (_r, why) => { stale.push(why); },
       spotcheckRate: opts.rate ?? 0.05,
@@ -105,7 +107,7 @@ async function read(p: Page, recipe: RecipeBody | null, opts: { rate?: number; s
 describe("nodeContexts", () => {
   test("table cells get their column header; header cells are labels; aria-label and nav are inherited", () => {
     const p = customersPage(rng(1), 2);
-    const ctx = nodeContexts(p.tree);
+    const ctx = nodeContexts(p.tree, G);
     const [name, email] = p.parts[3];
     expect(ctx.get(name[0])!.header).toBe("name");
     expect(ctx.get(email[0])!.header).toBe("email");
@@ -127,7 +129,7 @@ describe("applyRecipe", () => {
       { match: { role: "navigation" }, action: "drop" },
       { match: { label: "comment" }, action: "untrusted", kind: "untrusted_text" },
     ] };
-    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree), recipe, "app.example.com");
+    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree, G), recipe, "app.example.com");
     expect(a.lines[0].cls).toBe("dropped");
     const row = a.lines[3];
     expect(row.text.startsWith("[redacted:pii.name] | ")).toBe(true);
@@ -140,14 +142,14 @@ describe("applyRecipe", () => {
 
   test("an over-broad keep rule ({ tag: body }) is ignored, so nothing skips Nano because of it", () => {
     const p = customersPage(rng(3), 3);
-    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree), { fields: [], regions: [{ match: { tag: "body" }, action: "keep" }] }, "h");
+    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree, G), { fields: [], regions: [{ match: { tag: "body" }, action: "keep" }] }, "h");
     expect(a.ignoredRules).toBe(1);
     expect(a.counts.structured).toBe(0);
   });
 
   test("long kept pieces are free text and always go to Nano", () => {
     const p = customersPage(rng(4), 6);
-    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree),
+    const a = applyRecipe(p.lines, p.parts, nodeContexts(p.tree, G),
       { fields: [], regions: ["name", "email", "plan", "notes", "key"].map((h) => ({ match: { header: h }, action: "keep" as const })) }, "h");
     p.lines.forEach((l, i) => { if (p.parts[i].some(([, t]) => t.length > 120)) expect(a.lines[i].cls).toBe("nano"); });
   });

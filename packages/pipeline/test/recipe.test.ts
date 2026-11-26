@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  buildSkeleton, verifySkeleton, isVerified, rawStrings, parseRecipe, recipePrompt, candidateWords, proposeWords,
+  buildSkeleton, verifySkeleton, isVerified, rawStrings, parseRecipe, recipePrompt,
   renderSkeleton, type RawNode, type VerifiedSkeleton,
 } from "../src";
 
@@ -17,8 +17,10 @@ const tree = T("body", {
   ],
 });
 const url = "https://app.example.com/customers";
-const skel = buildSkeleton(tree, url);
-const v = verifySkeleton(skel, [...rawStrings(tree), url]);
+// What the site's public app files confirm (in the extension: public-text.ts). "Cadence" and "Phoenix" are not there.
+const G = { site: { phrases: ["customers", "name", "email"], classes: ["table", "row", "comment"], segments: [] } };
+const skel = buildSkeleton(tree, url, G);
+const v = verifySkeleton(skel, [...rawStrings(tree), url], G);
 
 describe("recipe parsing (Gemini output is untrusted)", () => {
   it("the verified skeleton is what the prompt carries, and nothing else from the page", () => {
@@ -58,27 +60,20 @@ describe("recipe parsing (Gemini output is untrusted)", () => {
   });
 });
 
-describe("word proposals: Nano proposes, code filters", () => {
-  it("candidates come only from labels, exclude vocabulary, and exclude words that also appear as data", () => {
-    const c = candidateWords(tree);
-    expect(c).toContain("cadence"); // label only, not vocabulary
-    expect(c).not.toContain("phoenix"); // also appears as a value ("Phoenix Wright"): data
-    expect(c).not.toContain("email"); // already vocabulary
-    expect(c).not.toContain("jane");
+describe("value types let Gemini address a column whose header is withheld", () => {
+  it("type matches are accepted only when that type is in the skeleton", () => {
+    const r = parseRecipe(JSON.stringify({ regions: [
+      { match: { tag: "td", type: "name" }, action: "redact", kind: "pii.name" },
+      { match: { type: "iban" }, action: "redact" }, // no iban on this page: dropped
+    ], fields: [] }), skel);
+    expect(r.ok && r.recipe.regions.length).toBe(1);
+    expect(r.ok && r.dropped).toBe(1);
   });
-  it("model output is intersected with the candidates (it cannot add words)", async () => {
-    const nano = async () => JSON.stringify({ interface: ["region", "jane", "sk_test_x", "REGION"] });
-    expect(await proposeWords(nano, ["region", "runtime"])).toEqual(["region"]);
-  });
-  it("a failing model just yields no proposals", async () => {
-    const nano = async () => { throw new Error("down"); };
-    expect(await proposeWords(nano, ["region"])).toEqual([]);
-  });
-  it("approved words change the payload only through extraVocab, and the guard still runs", () => {
-    const s2 = buildSkeleton(tree, url, { extraVocab: ["cadence"] });
+  it("labels not confirmed by the site stay withheld and the guard still runs", () => {
+    expect(JSON.stringify(skel)).not.toMatch(/cadence|phoenix/i);
+    const s2 = buildSkeleton(tree, url, { ...G, extraVocab: ["cadence"] }); // org allowlist
     expect(JSON.stringify(s2)).toContain('"l":"cadence"');
-    expect(isVerified(verifySkeleton(s2, [...rawStrings(tree), url], { extraVocab: ["cadence"] }))).toBe(true);
-    // without the approval the same skeleton is rejected
-    expect(isVerified(verifySkeleton(s2, [...rawStrings(tree), url]))).toBe(false);
+    expect(isVerified(verifySkeleton(s2, [...rawStrings(tree), url], { ...G, extraVocab: ["cadence"] }))).toBe(true);
+    expect(isVerified(verifySkeleton(s2, [...rawStrings(tree), url], G))).toBe(false);
   });
 });

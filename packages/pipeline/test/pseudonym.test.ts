@@ -82,13 +82,14 @@ describe("layout drift: tolerant recipe matching", () => {
   ] }, ...extra] });
   const recipe = (regions: Recipe["regions"]): Recipe => ({ regions, fields: [], site: "h", pathTemplate: "/", fingerprint: "f", model: "m", createdAt: 0 });
   const URL_ = "https://h.example/analytics/dashboard";
+  const GS = { site: { phrases: ["invoice", "customer"], classes: [], segments: [] } };
 
   it("a recipe whose terms all exist on the drifted page is accepted", () => {
-    const skel = buildSkeleton(grid([{ t: "div", c: "tooltip", x: ["Updated 3 min ago"] }]), URL_);
+    const skel = buildSkeleton(grid([{ t: "div", c: "tooltip", x: ["Updated 3 min ago"] }]), URL_, GS);
     expect(compatibleRecipe(recipe([{ match: { header: "customer" }, action: "redact", kind: "pii.email" }]), skel)).not.toBeNull();
   });
   it("a recipe with any rule that no longer matches is refused (falls back to the on-device path)", () => {
-    const skel = buildSkeleton(grid(), URL_);
+    const skel = buildSkeleton(grid(), URL_, GS);
     expect(compatibleRecipe(recipe([
       { match: { header: "customer" }, action: "redact" }, { match: { header: "iban" }, action: "redact" },
     ]), skel)).toBeNull();

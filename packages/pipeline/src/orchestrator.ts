@@ -5,6 +5,7 @@ import { selectForJudging } from "./select";
 import { judgeChunk, type NanoEngine, type Label } from "./judge";
 import { enforce, rescan, scrub, type CleanedText } from "./enforce";
 import type { RawNode } from "./egress";
+import type { SiteVocab } from "./site-vocab";
 import type { Recipe } from "./recipe";
 import { Pseudonymizer, type PiiMode } from "./pseudonym";
 import { applyRecipe, nodeContexts, spotSample, type LinePart, type AppliedLine } from "./recipe-engine";
@@ -24,8 +25,10 @@ export interface Capture {
 export interface RecipeLookup {
   recipe: Recipe | null;
   fingerprint: string;
-  /** Approved extra label words for this host (the skeleton was built with them, so contexts must be too). */
+  /** Organisation allowlist words (the skeleton was built with them, so contexts must be too). */
   extraVocab: string[];
+  /** Site vocabulary confirmed from the page's public app files (same reason). */
+  site?: SiteVocab;
   /** Human-readable reason when recipe is null, e.g. "layout changed since the recipe was made". */
   why?: string;
   /**
@@ -101,7 +104,7 @@ async function recipePath(
   lines: string[], parts: (LinePart[] | null)[], tree: RawNode, look: RecipeLookup & { recipe: Recipe },
   host: string, purpose: string, perTab: number, d: Deps, L: (m: string) => void, pz: Pseudonymizer,
 ): Promise<TabOut> {
-  const ctxs = nodeContexts(tree, { extraVocab: look.extraVocab });
+  const ctxs = nodeContexts(tree, { site: look.site, extraVocab: look.extraVocab });
   const a = applyRecipe(lines, parts, ctxs, look.recipe, host, pz);
   const kept = a.lines.filter((l) => l.cls !== "dropped");
   // Code replaces detector hits first; Nano judges what is left (judgeText), the agent gets shareText.

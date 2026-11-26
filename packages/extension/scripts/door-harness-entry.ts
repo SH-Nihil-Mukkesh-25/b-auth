@@ -6,8 +6,9 @@
 import { pageExtractor } from "../src/extract";
 import { bridge } from "../src/bridge";
 import { requestRecipe } from "../src/cloud-door";
+import { publicText } from "../src/public-text";
 import {
-  buildSkeleton, verifySkeleton, isVerified, rawStrings, parseRecipe, skeletonHash, recipePrompt, tokensOf, isVocab,
+  buildSkeleton, verifySkeleton, isVerified, rawStrings, parseRecipe, skeletonHash, recipePrompt, tokensOf, siteCandidates, makeGate,
   runBundle, type VerifiedSkeleton, type Recipe, type NanoEngine,
 } from "@bauth/pipeline";
 
@@ -33,15 +34,17 @@ bridge.appCheckToken = async () => {
 
 async function prepare() {
   const ex = pageExtractor();
-  const skel = buildSkeleton(ex.tree, ex.url);
+  const pt = await publicText(siteCandidates(ex.tree, ex.url));
+  const site = { phrases: pt.phrases, classes: pt.classes, segments: pt.segments };
+  const skel = buildSkeleton(ex.tree, ex.url, { site });
   const pageTexts = [...rawStrings(ex.tree), ...ex.lines, ex.url, ex.title, document.title];
-  const v = verifySkeleton(skel, pageTexts);
-  return { ex, skel, v, pageTexts };
+  const v = verifySkeleton(skel, pageTexts, { site });
+  return { ex, skel, v, pageTexts, site };
 }
 
 (window as any).__door = {
   async recipe(models: string[]) {
-    const { skel, v, pageTexts } = await prepare();
+    const { skel, v, pageTexts, site } = await prepare();
     if (!isVerified(v)) return { error: `guard rejected: ${v.reason}` };
     const prompt = recipePrompt(v as VerifiedSkeleton);
     const r = await requestRecipe(v as VerifiedSkeleton, models);
@@ -49,7 +52,8 @@ async function prepare() {
     // Independent leak check on what was sent: any page token (3+ chars, not vocabulary) inside the prompt?
     // The host is the one page-derived thing the plan allows (site identity), so its tokens are exempt.
     const hostTok = new Set(tokensOf(skel.host));
-    const pageTok = new Set(pageTexts.flatMap(tokensOf).filter((t) => t.length >= 3 && !isVocab(t) && !hostTok.has(t)));
+    const confirmed = makeGate(site).tokens; // tokens of text the site's public files confirmed as template
+    const pageTok = new Set(pageTexts.flatMap(tokensOf).filter((t) => t.length >= 3 && !confirmed.has(t) && !hostTok.has(t)));
     const bodies = sent.splice(0);
     // What went over the wire = request framing + fixed prompt wording + the skeleton. Decode each body: its text
     // must equal the prompt and contain the verified skeleton; the skeleton is searched for page tokens; and the
@@ -67,7 +71,7 @@ async function prepare() {
    * protected below is protected by the recipe and the code detectors alone). It records what it was asked.
    */
   async read(models: string[], opts: { recipe?: Recipe; spotFlag?: boolean; purpose?: string } = {}) {
-    const { ex, skel, v } = await prepare();
+    const { ex, skel, v, site } = await prepare();
     let recipe = opts.recipe;
     let model = "given", ms = 0;
     if (!recipe) {
@@ -98,7 +102,7 @@ async function prepare() {
       stash: (h) => h.forEach((val, k) => handles.set(k, val)),
       stashPii: (m) => { pii = [...m]; },
       recipes: {
-        lookup: async () => ({ recipe: recipe!, fingerprint: recipe!.fingerprint, extraVocab: [] }),
+        lookup: async () => ({ recipe: recipe!, fingerprint: recipe!.fingerprint, extraVocab: [], site }),
         markStale: async (_r, why) => { staleReason = why; },
         spotcheckRate: 0.05,
       },

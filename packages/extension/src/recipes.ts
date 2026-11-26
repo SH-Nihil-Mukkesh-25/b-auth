@@ -5,7 +5,7 @@ export interface Egress { at: number; host: string; path: string; hash: string; 
 interface Store {
   recipes: Record<string, Recipe>; // key: host|path|fingerprint
   decisions: Record<string, "send" | "local">; // per host
-  words: Record<string, string[]>; // per-host words the user approved for label positions
+  words: Record<string, string[]>; // unused since 2026-11-27 (site vocabulary replaced approved words); kept for stored data
   egress: Egress[];
 }
 const EMPTY: Store = { recipes: {}, decisions: {}, words: {}, egress: [] };
@@ -24,11 +24,6 @@ export const recipeKey = (host: string, path: string, fp: string) => `${host}|${
 
 export async function putRecipe(r: Recipe) { const s = await load(); s.recipes[recipeKey(r.site, r.pathTemplate, r.fingerprint)] = r; await save(s); }
 export async function decide(host: string, d: "send" | "local") { const s = await load(); s.decisions[host] = d; await save(s); }
-export async function approveWords(host: string, words: string[]) {
-  const s = await load();
-  s.words[host] = [...new Set([...(s.words[host] ?? []), ...words])].sort();
-  await save(s);
-}
 export async function markStaleLocal(r: Recipe, reason: string) {
   const s = await load();
   const k = recipeKey(r.site, r.pathTemplate, r.fingerprint);

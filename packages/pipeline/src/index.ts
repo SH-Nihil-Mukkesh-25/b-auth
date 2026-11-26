@@ -8,7 +8,7 @@ export * from "./select";
 export * from "./frames";
 export * from "./egress";
 export * from "./recipe";
-export * from "./propose";
 export * from "./skeleton-view";
 export * from "./recipe-engine";
 export * from "./pseudonym";
+export * from "./site-vocab";

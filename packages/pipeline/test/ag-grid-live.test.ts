@@ -32,6 +32,8 @@ function agGrid(rows: string[][]) {
   return { tree, lines, parts };
 }
 
+/** AG Studio's public bundle confirms these headers (measured live: "company" is NOT in it; an org allowlist adds it). */
+const AG = { site: { phrases: ["invoice", "customer", "status group", "due date"], classes: [], segments: [] }, extraVocab: ["company"] };
 const ROWS = [
   ["INV-3337", "test@test.com", "Test Business", "Open", "31/01/2026"],
   ["NF-2025-0104-7212", "billing@global-freight-example.com", "Individual", "Open", "06/12/2025"],
@@ -41,7 +43,7 @@ const ROWS = [
 describe("AG Grid cells inside wrapper elements", () => {
   it("each gridcell gets its column header through the presentation wrapper", () => {
     const g = agGrid(ROWS);
-    const ctx = nodeContexts(g.tree, { extraVocab: ["company"] });
+    const ctx = nodeContexts(g.tree, AG);
     expect(g.parts[0].map(([i]) => ctx.get(i)!.header)).toEqual(["invoice", "customer", "company", "status group", "due date"]);
   });
 
@@ -52,7 +54,7 @@ describe("AG Grid cells inside wrapper elements", () => {
       { match: { header: "company" }, action: "keep" }, { match: { header: "status group" }, action: "keep" },
       { match: { header: "due date" }, action: "keep" },
     ] };
-    const a = applyRecipe(g.lines, g.parts, nodeContexts(g.tree, { extraVocab: ["company"] }), recipe, "h", new Pseudonymizer("tokenize", "invoice for test@test.com"));
+    const a = applyRecipe(g.lines, g.parts, nodeContexts(g.tree, AG), recipe, "h", new Pseudonymizer("tokenize", "invoice for test@test.com"));
     expect(a.lines.map((l) => l.text)).toEqual([
       "INV-3337 | test@test.com | Test Business | Open | 31/01/2026",
       "NF-2025-0104-7212 | {{pii:name_1}} | Individual | Open | 06/12/2025",

@@ -18,7 +18,7 @@
       "defaultValue": {
         "value": "[]"
       },
-      "description": "JSON array of extra reviewed interface words allowed in label positions (organisation additions to vocab.json).",
+      "description": "JSON array of extra words an organisation reviewed for its own apps (internal or server-rendered), allowed in label positions on top of the site vocabulary confirmed from public app files.",
       "valueType": "JSON"
     },
     "spotcheck_rate": {
