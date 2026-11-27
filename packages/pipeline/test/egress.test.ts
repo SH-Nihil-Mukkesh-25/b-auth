@@ -151,7 +151,8 @@ describe("A3 verifySkeleton", () => {
   });
   it("enforces a size cap", () => {
     const big = T("body", { k: Array.from({ length: 4000 }, (_, i) => T(i % 2 ? "p" : "div", { x: ["t"], k: [T("span", { c: "row" })] })) });
-    expect(isVerified(verifySkeleton(buildSkeleton(big, url), rawStrings(big), { maxBytes: 2000 }))).toBe(false);
+    // the builder would shrink it (fitSkeleton); the guard's own cap is tested on an unshrunk skeleton
+    expect(isVerified(verifySkeleton(buildSkeleton(big, url, { fitBytes: 1e9 }), rawStrings(big), { maxBytes: 2000 }))).toBe(false);
   });
   it("hash is stable", async () => {
     const a = await skeletonHash(buildSkeleton(tree, url, g));
@@ -194,5 +195,30 @@ describe("deep real-world DOMs (AG Grid dashboard: 39 levels)", () => {
     const skel = buildSkeleton({ t: "body", k: [mk(60)] }, "https://example.com/analytics/dashboard");
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(JSON.stringify(skel).length).toBeGreaterThan(100);
+  });
+});
+
+describe("large layouts are shrunk, not rejected (seen live: 49,692 bytes)", () => {
+  // A dashboard-like page: deep unlabeled wrappers with many classes around many distinct widgets.
+  const widget = (i: number): RawNode => ({ t: "div", c: `w${"abcdefgh"[i % 8]}widget panel card shadow rounded border padded flex`, k: [
+    { t: "div", c: "inner wrapper layout container", k: [{ t: "div", c: "deep wrapper", k: [
+      { t: "span", c: "title label text bold", x: [`Widget ${i}`] },
+      { t: i % 2 ? "p" : "section", r: i % 3 ? "region" : "group", k: [{ t: "span", c: "value number big", x: [String(i * 7)] }, { t: "em", x: ["note"] }, { t: "b", c: `b${i % 5}`, x: ["x"] }] },
+    ] }] }] });
+  const tree: RawNode = { t: "body", k: Array.from({ length: 260 }, (_, i) => widget(i)) };
+  const site = { phrases: [], classes: [...new Set(Array.from({ length: 260 }, (_, i) => widget(i).c!.split(" ")).flat()), "inner", "wrapper", "layout", "container", "deep", "title", "label", "text", "bold", "value", "number", "big"], segments: [] };
+  const url = "https://dash.example.com/analytics";
+
+  it("fits under the target size and still passes the guard", () => {
+    const s = buildSkeleton(tree, url, { site });
+    expect(JSON.stringify(s).length).toBeLessThanOrEqual(24_500);
+    expect(isVerified(verifySkeleton(s, rawStrings(tree), { site }))).toBe(true);
+  });
+  it("is deterministic: same layout, same fingerprint", async () => {
+    expect(await skeletonHash(buildSkeleton(tree, url, { site }))).toBe(await skeletonHash(buildSkeleton(tree, url, { site })));
+  });
+  it("small layouts are untouched", () => {
+    const small: RawNode = { t: "body", k: [{ t: "div", c: "inner wrapper", k: [{ t: "h1", x: ["Hi"] }] }] };
+    expect(buildSkeleton(small, url, { site })).toEqual(buildSkeleton(small, url, { site, fitBytes: 1e9 }));
   });
 });

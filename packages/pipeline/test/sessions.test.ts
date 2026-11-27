@@ -30,13 +30,12 @@ vi.mock("../../extension/src/recipe-lookup", () => ({
   lookupRecipe: async () => (h.stored ? { recipe: h.stored, fingerprint: "f", extraVocab: [] } : { recipe: null, fingerprint: "f", extraVocab: [], why: "no recipe for this page yet" }),
   markStale: async () => {},
 }));
-vi.mock("../../extension/src/cloud-door", () => ({
-  requestRecipe: async () => {
-    h.recipeCalls++;
-    if (h.failFirst-- > 0) throw new Error("Recipe request failed: [429] RESOURCE_EXHAUSTED");
-    return { text: JSON.stringify({ regions: [{ match: { tag: "h1" }, action: "keep" }], fields: [] }), model: "m", ms: 5, bytesSent: 100 };
-  },
-}));
+// The cloud door runs in the offscreen document; the background passes it in through configure().
+const requestRecipe = async () => {
+  h.recipeCalls++;
+  if (h.failFirst-- > 0) throw new Error("Recipe request failed: [429] RESOURCE_EXHAUSTED");
+  return { text: JSON.stringify({ regions: [{ match: { tag: "h1" }, action: "keep" }], fields: [] }), model: "m", ms: 5, bytesSent: 100 };
+};
 vi.mock("../../extension/src/recipes", () => ({
   logEgress: async (e: unknown) => { h.egress.push(e); }, putRecipe: async (r: Record<string, unknown>) => { h.stored = r; }, load: async () => ({ egress: [] }),
 }));
@@ -52,20 +51,26 @@ vi.mock("../../extension/src/bridge", () => ({
 
 const listeners: Record<string, ((...a: any[]) => void)[]> = {};
 const ev = (name: string) => ({ addListener: (f: any) => { (listeners[name] ??= []).push(f); }, removeListener: () => {} });
+const sessionStore: Record<string, unknown> = {};
+const tabUpdates: unknown[] = [];
 vi.stubGlobal("chrome", {
+  storage: { session: { get: async (k: string) => ({ [k]: sessionStore[k] }), set: async (o: Record<string, unknown>) => Object.assign(sessionStore, JSON.parse(JSON.stringify(o))) } },
+  windows: { update: async () => ({}) },
   permissions: { request: async () => true },
   scripting: { executeScript: async () => [] },
   action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
-  tabs: { onUpdated: ev("updated"), onRemoved: ev("removed") },
+  tabs: { onUpdated: ev("updated"), onRemoved: ev("removed"), get: async (id: number) => ({ id, windowId: 1, url: h.page.url }), update: async (id: number, u: unknown) => { tabUpdates.push([id, u]); }, create: async () => ({}) },
   runtime: { onMessage: ev("message") },
 });
 
 const S = await import("../../extension/src/sessions");
 const quiet = async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] });
-S.configure({ nano: quiet, quota: () => 9000, log: () => {} });
+S.configure({ nano: quiet, quota: () => 9000, log: () => {}, requestRecipe });
 S.wireTabEvents();
 const TAB = { id: 7, url: h.page.url, title: "Dashboard", host: "ag.example.com" };
-const settle = async () => { for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(250); };
+// Real async work (WebCrypto hashing) runs on the real event loop: let it run between fake-clock steps.
+const tick = () => new Promise((r) => setImmediate(r));
+const settle = async () => { for (let i = 0; i < 40; i++) { await vi.advanceTimersByTimeAsync(250); for (let j = 0; j < 5; j++) await tick(); } };
 const navigate = async (view: "receivables" | "ledger", title: string) => {
   h.page.view = view; h.page.title = title;
   listeners.message.forEach((f) => f({ type: "bauth:changed" }, { tab: { id: TAB.id } }));
@@ -73,7 +78,7 @@ const navigate = async (view: "receivables" | "ledger", title: string) => {
 };
 
 describe("shared-tab sessions", () => {
-  beforeEach(() => { vi.useFakeTimers(); });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] }); });
   afterEach(() => { vi.useRealTimers(); });
 
   it("one code per tab; each view is captured as you browse; a revisit updates the same row", async () => {
@@ -138,5 +143,39 @@ describe("shared-tab sessions", () => {
     for (let i = 0; i < 3; i++) { const p = S.answerRead("a#1", ""); await settle(); await p; }
     S.extend("a#1", -10_000);
     await expect(S.answerRead("a#1", "")).rejects.toThrow("EXPIRED");
+  });
+
+  it("clicking a page row takes you to that page's tab", async () => {
+    const s = S.all().find((x) => x.code === "a#1")!; // expired by the previous test; its rows still exist
+    await S.goto("a#1", s.visits[1].key);
+    expect(tabUpdates.at(-1)).toEqual([TAB.id, { active: true }]); // same URL: just focus the tab
+  });
+
+  it("re-sharing a tab keeps its processed pages and placeholders: unchanged pages are not processed again", async () => {
+    let judged = 0;
+    S.configure({ nano: async (p) => { judged++; return quiet(); }, quota: () => 9000, log: () => {}, requestRecipe });
+    const before = S.all().find((x) => x.code === "a#1")!;
+    const pages = before.visits.length, pz = before.pz;
+    S.revoke("a#1");
+    const s2 = await S.share(TAB, 60);
+    await settle();
+    expect(s2.code).toBe("a#2");
+    expect(s2.visits).toHaveLength(pages);
+    expect(s2.pz).toBe(pz);
+    expect(judged).toBe(0); // the page on screen has the same content as when it was processed
+    S.configure({ nano: quiet, quota: () => 9000, log: () => {}, requestRecipe });
+  });
+
+  it("sessions survive the background worker restarting (closing the panel changes nothing)", async () => {
+    await S.flush();
+    vi.resetModules();
+    const fresh = await import("../../extension/src/sessions");
+    await fresh.restore();
+    const s = fresh.active().find((x) => x.code === "a#2")!;
+    expect(s.visits.length).toBeGreaterThan(0);
+    expect(s.visits.every((v) => v.cap === undefined)).toBe(true); // raw snapshots are memory-only
+    expect([...s.pz.values].map(([, v]) => v)).toContain("test@test.com");
+    const views = fresh.views();
+    expect(views[0].visits[0]).not.toHaveProperty("cap");
   });
 });

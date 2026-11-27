@@ -1,16 +1,18 @@
 /**
- * Shared-tab sessions. One access code per tab, limited by time only.
+ * Shared-tab sessions. Runs in the BACKGROUND service worker, so sharing keeps working while the side panel is
+ * closed; the panel is only a view (panel-client.ts). One access code per tab, limited by time only.
  *
  *   share(tab)        -> code a#N, a watcher in the tab, and an immediate capture of the current page
- *   tab changes view  -> captured at once (the snapshot is taken when you are on the page), queued for on-device
- *                        processing; a revisit to the same layout updates that page's row instead of adding one
+ *   tab changes view  -> captured at once and queued for on-device processing (Nano runs in the offscreen document);
+ *                        a revisit updates that page's row; unchanged content is never processed twice
  *   page processed    -> if no recipe fits its layout, its VERIFIED skeleton joins the recipe queue (policy "on"),
- *                        which spaces requests out and backs off on rate limits; a new recipe re-processes the page
+ *                        spaced out and backed off on rate limits; a new recipe re-processes the page
  *   agent reads a#N   -> the current page is refreshed, pending work is awaited, and every processed page of the
  *                        tab is returned (its pathway); values named in the request are revealed at read time
  *
- * Everything lives in the side panel's memory: page text and placeholders never leave the machine except as the
- * cleaned text a read returns to the local agent, and Gemini only ever receives verified skeletons (cloud-door.ts).
+ * State is kept in chrome.storage.session (in memory: survives the panel closing and the worker restarting, gone
+ * when the browser quits). Page snapshots used for re-processing are memory-only. Page content never goes to the
+ * cloud: Firestore holds layout recipes only.
  */
 import type { CaptureResult, Policy, SiteResult, TabRef } from "@bauth/shared";
 import {
@@ -21,7 +23,6 @@ import { bridge } from "./bridge";
 import { captureTab } from "./capture";
 import { siteVocabFor } from "./site-vocab";
 import { lookupRecipe, markStale } from "./recipe-lookup";
-import { requestRecipe } from "./cloud-door";
 import * as store from "./recipes";
 import { watchPage } from "./watch";
 import { firebaseConfigured } from "./firebase.config";
@@ -47,7 +48,7 @@ export interface Visit {
   error?: string;
   contentHash: string;
   processedHash?: string;
-  cap: Capture; // latest snapshot (local only)
+  cap?: Capture; // latest snapshot (memory only; absent after a worker restart)
   skel: Skeleton;
   verified: VerifiedSkeleton | null;
   guardReason: string;
@@ -65,24 +66,30 @@ export interface Session {
   closed: boolean;
   visits: Visit[];
   currentKey?: string;
-  pz: Pseudonymizer; // one per code: the same person keeps the same placeholder across every page of the tab
-  handles: Map<string, string>; // secret handles (memory only)
+  pz: Pseudonymizer; // one per tab: the same person keeps the same placeholder across every page
+  handles: Map<string, string>; // secret handles
   reads: number;
 }
 
-// ---------- store (React subscribes with useSyncExternalStore) ----------
+// ---------- store ----------
 const sessions = new Map<string, Session>();
 let version = 0;
 const listeners = new Set<() => void>();
-const changed = () => { version++; listeners.forEach((f) => f()); };
+const changed = () => { version++; listeners.forEach((f) => f()); schedulePersist(); };
 export const subscribe = (f: () => void) => { listeners.add(f); return () => listeners.delete(f); };
 export const getVersion = () => version;
 export const all = () => [...sessions.values()];
 export const active = (now = Date.now()) => all().filter((s) => !s.revoked && s.expiresAt > now);
 
-interface Config { nano: NanoEngine; quota: () => number; log: (m: string) => void }
+export interface Config {
+  nano: NanoEngine;
+  quota: () => number;
+  log: (m: string) => void;
+  /** The cloud door (runs in the offscreen document). */
+  requestRecipe: (v: VerifiedSkeleton, models: string[]) => Promise<{ text: string; model: string; ms: number; bytesSent: number }>;
+}
 let cfg: Config | null = null;
-export function configure(c: Config) { cfg = c; }
+export function configure(c: Config) { cfg = c; void pumpProcess(); }
 const policy = (): Policy | null => bridge.policy?.values ?? null;
 
 const MAX_VISITS = 40;
@@ -95,32 +102,80 @@ const hashOf = (s: string) => {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let counter = 1;
 
+// ---------- persistence (chrome.storage.session: memory only, survives worker restarts) ----------
+const KEY = "bauthSessions";
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+let persistDue = 0;
+function schedulePersist() {
+  if (persistTimer && Date.now() < persistDue + 2_000) return; // a save is already on its way
+  clearTimeout(persistTimer);
+  persistDue = Date.now() + 400;
+  persistTimer = setTimeout(() => { persistTimer = undefined; void persist(); }, 400);
+}
+/** Save now (also called when Chrome is about to stop the worker). */
+export async function flush() {
+  clearTimeout(persistTimer);
+  persistTimer = undefined;
+  await persist();
+}
+async function persist() {
+  const data = {
+    counter,
+    sessions: all().map((s) => ({
+      ...s, pz: s.pz.toJSON(), handles: [...s.handles],
+      visits: s.visits.map(({ cap: _cap, ...v }) => v),
+    })),
+  };
+  await chrome.storage.session.set({ [KEY]: data }).catch(() => {});
+}
+/** Restore after a worker restart. Visits keep their processed output; their raw snapshots are gone. */
+export async function restore() {
+  const r = await chrome.storage.session.get(KEY).catch(() => ({} as Record<string, any>));
+  const d = r?.[KEY];
+  if (!d) return;
+  counter = Math.max(counter, d.counter ?? 1);
+  for (const raw of d.sessions ?? []) {
+    if (sessions.has(raw.code.toLowerCase())) continue;
+    const s: Session = { ...raw, pz: Pseudonymizer.fromJSON(raw.pz), handles: new Map(raw.handles), visits: raw.visits };
+    // Work that was in flight when the worker stopped: the snapshot is gone, so it is captured again on the next visit.
+    for (const v of s.visits) if (v.status === "queued" || v.status === "processing") { v.status = "error"; v.error = "interrupted; open the page again to process it"; }
+    sessions.set(s.code.toLowerCase(), s);
+  }
+  version++;
+  listeners.forEach((f) => f());
+}
+
 // ---------- toolbar badge: is the tab's current page processed? ----------
 function badge(s: Session) {
   const v = s.visits.find((x) => x.key === s.currentKey);
-  const [text, color] = !v ? ["", "#888"] : v.status === "done" ? ["✓", "#1a7f37"] : v.status === "error" ? ["!", "#cf222e"] : ["…", "#bf8700"];
+  const [text, color] = !v || s.revoked ? ["", "#888"] : v.status === "done" ? ["✓", "#1a7f37"] : v.status === "error" ? ["!", "#cf222e"] : ["…", "#bf8700"];
   chrome.action.setBadgeText({ tabId: s.tab.tabId, text }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ tabId: s.tab.tabId, color }).catch(() => {});
 }
 
-function upsertBundle(s: Session) {
+export function upsertBundle(s: Session) {
   bridge.send({
     type: "bundle_upsert",
     bundle: { code: s.code, tabs: [s.tab], createdAt: s.createdAt, expiresAt: s.expiresAt, revoked: s.revoked, pages: s.visits.filter((v) => v.status === "done").length },
   });
 }
+/** After (re)connecting to the server, tell it about every live code again. */
+export function announceAll() { active().forEach(upsertBundle); }
 
 // ---------- sharing ----------
-/** Call directly from the click handler: the host-permission prompt needs the user's click. */
 export async function share(tab: { id: number; url: string; title: string; host: string }, minutes: number): Promise<Session> {
-  await chrome.permissions.request({ origins: ["<all_urls>"] }).catch(() => false);
   const existing = active().find((s) => s.tab.tabId === tab.id);
   if (existing) return existing; // one code per tab
+  // A tab shared before in this browser session keeps its processed pages and placeholders: unchanged pages are
+  // not processed again (the content hash decides), and the same person keeps the same placeholder.
+  const prev = all().filter((s) => s.tab.tabId === tab.id).sort((a, b) => b.createdAt - a.createdAt)[0];
   const s: Session = {
     code: `a#${counter++}`, tab: { tabId: tab.id, url: tab.url, title: rescan(tab.title), host: tab.host },
-    createdAt: Date.now(), expiresAt: Date.now() + minutes * 60_000, revoked: false, closed: false, visits: [],
-    pz: new Pseudonymizer(policy()?.pii_mode ?? "tokenize", ""), handles: new Map(), reads: 0,
+    createdAt: Date.now(), expiresAt: Date.now() + minutes * 60_000, revoked: false, closed: false,
+    visits: prev ? prev.visits : [], currentKey: undefined,
+    pz: prev ? prev.pz : new Pseudonymizer(policy()?.pii_mode ?? "tokenize", ""), handles: prev ? prev.handles : new Map(), reads: 0,
   };
+  if (prev) sessions.delete(prev.code.toLowerCase()); // its pages now belong to the new code
   sessions.set(s.code.toLowerCase(), s);
   upsertBundle(s);
   changed();
@@ -128,12 +183,13 @@ export async function share(tab: { id: number; url: string; title: string; host:
   void captureNow(s, true);
   return s;
 }
+/** Stop sharing now. The code stops working immediately. */
 export function revoke(code: string) {
   const s = sessions.get(code.toLowerCase());
   if (!s) return;
   s.revoked = true;
   bridge.send({ type: "bundle_revoke", code: s.code });
-  chrome.action.setBadgeText({ tabId: s.tab.tabId, text: "" }).catch(() => {});
+  badge(s);
   changed();
 }
 export function extend(code: string, minutes: number) {
@@ -145,26 +201,43 @@ export function extend(code: string, minutes: number) {
 }
 export const handleValue = (code: string, name: string) => sessions.get(code.toLowerCase())?.handles.get(name);
 
+/** Bring the user to a page of the pathway: focus its tab, and load its URL if the tab has moved on. */
+export async function goto(code: string, key: string) {
+  const s = sessions.get(code.toLowerCase());
+  const v = s?.visits.find((x) => x.key === key);
+  if (!s || !v) return;
+  const tab = await chrome.tabs.get(s.tab.tabId).catch(() => null);
+  if (!tab) { // the tab was closed: open the page in a new tab (not shared)
+    await chrome.tabs.create({ url: v.url, active: true });
+    return;
+  }
+  const same = (tab.url ?? "").split("#")[0] === v.url;
+  await chrome.tabs.update(tab.id!, same ? { active: true } : { active: true, url: v.url });
+  if (tab.windowId != null) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+}
+
 async function inject(s: Session) {
   await chrome.scripting.executeScript({ target: { tabId: s.tab.tabId }, func: watchPage }).catch(() => {});
 }
 
-// Tab events: a full navigation needs a new watcher; the watcher reports in-page view changes.
+/** Tab events. Registered at the top level of the service worker so they also wake it up. */
+export function onTabComplete(tabId: number) {
+  for (const s of active()) if (s.tab.tabId === tabId && !s.closed) { void inject(s); void captureNow(s, true); }
+}
+export function onTabRemoved(tabId: number) {
+  for (const s of all()) if (s.tab.tabId === tabId) { s.closed = true; changed(); }
+}
+export function onPageChanged(tabId: number) {
+  for (const s of active()) if (s.tab.tabId === tabId && !s.closed) void captureNow(s, true);
+}
+/** Kept for tests and single-context use: wires the three handlers to chrome events. */
 let wired = false;
 export function wireTabEvents() {
   if (wired) return;
   wired = true;
-  chrome.tabs.onUpdated.addListener((tabId, info) => {
-    if (info.status !== "complete") return;
-    for (const s of active()) if (s.tab.tabId === tabId && !s.closed) { void inject(s); void captureNow(s, true); }
-  });
-  chrome.tabs.onRemoved.addListener((tabId) => {
-    for (const s of all()) if (s.tab.tabId === tabId) { s.closed = true; changed(); }
-  });
-  chrome.runtime.onMessage.addListener((m, sender) => {
-    if (m?.type !== "bauth:changed" || sender.tab?.id == null) return;
-    for (const s of active()) if (s.tab.tabId === sender.tab.id && !s.closed) void captureNow(s, true);
-  });
+  chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === "complete") onTabComplete(tabId); });
+  chrome.tabs.onRemoved.addListener((tabId) => onTabRemoved(tabId));
+  chrome.runtime.onMessage.addListener((m, sender) => { if (m?.type === "bauth:changed" && sender.tab?.id != null) onPageChanged(sender.tab.id); });
 }
 
 // ---------- capture: taken at once, so the snapshot is the page you were on ----------
@@ -210,10 +283,11 @@ async function doCapture(s: Session, navigated: boolean) {
     if (navigated && s.currentKey !== key) v.count++;
     v.lastSeen = now;
     v.title = title;
-    if (contentHash !== v.contentHash || v.status === "error") {
-      v.cap = cap;
+    v.cap = cap;
+    // Processed already with this exact content: nothing to do (also after re-sharing the tab).
+    if (contentHash !== v.processedHash || v.status === "error") {
       v.contentHash = contentHash;
-      enqueueProcess(s, v);
+      if (v.status !== "queued" && v.status !== "processing") enqueueProcess(s, v);
     }
   }
   s.currentKey = key;
@@ -234,15 +308,18 @@ async function pumpProcess() {
   processing = true;
   try {
     while (pq.length) {
-      const { s, v } = pq.shift()!;
-      if (s.revoked || s.expiresAt <= Date.now()) continue;
-      await processVisit(s, v);
+      const job = pq.shift()!;
+      // A re-shared tab moves its pages to the new code: process under whichever session owns the page now.
+      const s = all().find((x) => x.visits.includes(job.v)) ?? job.s;
+      if (s.revoked || s.expiresAt <= Date.now()) { if (job.v.status === "queued") job.v.status = "error"; continue; }
+      await processVisit(s, job.v);
     }
   } finally { processing = false; }
 }
 
 async function processVisit(s: Session, v: Visit) {
   const c = cfg!;
+  if (!v.cap) { v.status = "error"; v.error = "open the page again to process it"; changed(); return; }
   v.status = "processing";
   badge(s);
   changed();
@@ -251,7 +328,7 @@ async function processVisit(s: Session, v: Visit) {
     const tab: TabRef = { tabId: s.tab.tabId, url: v.url, title: v.title, host: s.tab.host };
     const o = await processCapture(tab, { ...v.cap, title: v.title }, "", {
       nano: c.nano, inputQuota: c.quota(), maxChars: 12_000, judgeBudgetChars: 10_000,
-      capture: async () => v.cap, stash: () => {}, log: (m) => c.log(`${s.code} ${v.path}: ${m}`),
+      capture: async () => v.cap!, stash: () => {}, log: (m) => c.log(`${s.code} ${v.path}: ${m}`),
       piiMode: policy()?.pii_mode ?? "tokenize",
       recipes: {
         lookup: (t, cap) => lookupRecipe(t, cap, policy()),
@@ -272,6 +349,7 @@ async function processVisit(s: Session, v: Visit) {
     v.status = "error";
     v.error = String(e?.message ?? e).slice(0, 200);
   }
+  if (v.contentHash !== hashAtStart && v.status === "done") enqueueProcess(s, v); // content changed meanwhile
   upsertBundle(s);
   badge(s);
   changed();
@@ -323,16 +401,20 @@ export function sendLayout(code: string, key: string) {
   const v = sessions.get(code.toLowerCase())?.visits.find((x) => x.key === key);
   if (v) { queueRecipe(v, true); changed(); }
 }
+/** "Process again": uses the page's snapshot, or captures it again if the tab is showing it. */
 export function reread(code: string, key: string) {
   const s = sessions.get(code.toLowerCase());
   const v = s?.visits.find((x) => x.key === key);
-  if (s && v) { enqueueProcess(s, v); changed(); }
+  if (!s || !v) return;
+  if (v.cap) { enqueueProcess(s, v); changed(); }
+  else if (s.currentKey === key) { v.processedHash = undefined; void captureNow(s, false); }
+  else { v.error = "open the page again to process it (its snapshot was cleared when the browser worker restarted)"; changed(); }
 }
 
 const RATE_LIMITED = /429|quota|rate.?limit|resource.?exhausted|overloaded|high demand|503|timeout/i;
 
 async function pumpRecipes() {
-  if (recipesRunning) return;
+  if (recipesRunning || !cfg) return;
   recipesRunning = true;
   try {
     while (rq.length) {
@@ -346,7 +428,7 @@ async function pumpRecipes() {
       const hash = v.fingerprint;
       setRecipe(hash, { state: "sending" });
       try {
-        const r = await requestRecipe(v.verified, models);
+        const r = await cfg.requestRecipe(v.verified, models);
         const parsed = parseRecipe(r.text, v.skel);
         await store.logEgress({ at: Date.now(), host: v.host, path: v.path, hash, bytes: r.bytesSent, model: r.model, ok: parsed.ok, note: parsed.ok ? `${parsed.recipe.regions.length} rules in ${(r.ms / 1000).toFixed(1)}s` : parsed.reason });
         rq.shift();
@@ -358,7 +440,7 @@ async function pumpRecipes() {
         await bridge.recipeRpc({ type: "recipe_put", host: v.host, path: v.path, fingerprint: hash, recipe: { regions: recipe.regions, fields: recipe.fields }, skeleton: v.verified, model: r.model }).catch(() => {});
         setRecipe(hash, { state: "ready", rules: recipe.regions, note: `from ${r.model} in ${(r.ms / 1000).toFixed(1)}s` });
         // Re-process the pages of this layout so the recipe takes effect.
-        visitsWith(hash).forEach(({ s, v: x }) => enqueueProcess(s, x));
+        visitsWith(hash).forEach(({ s, v: x }) => { if (x.cap) enqueueProcess(s, x); });
       } catch (e: any) {
         const msg = String(e?.message ?? e);
         await store.logEgress({ at: Date.now(), host: v.host, path: v.path, hash, bytes: 0, model: models[0], ok: false, note: msg.slice(0, 160) });
@@ -417,3 +499,17 @@ export async function answerRead(code: string, purpose: string): Promise<Capture
 
 /** Placeholder -> real value for one code (shown only in the side panel). */
 export const placeholders = (code: string) => [...(sessions.get(code.toLowerCase())?.pz.values ?? new Map())];
+
+// ---------- what the side panel shows ----------
+export type VisitView = Omit<Visit, "cap" | "skel" | "verified"> & { verified: boolean; canReprocess: boolean };
+export interface SessionView {
+  code: string; tab: TabRef; createdAt: number; expiresAt: number; closed: boolean; currentKey?: string; reads: number;
+  visits: VisitView[]; placeholders: [string, string][]; handles: string[];
+}
+export function views(now = Date.now()): SessionView[] {
+  return active(now).map((s) => ({
+    code: s.code, tab: s.tab, createdAt: s.createdAt, expiresAt: s.expiresAt, closed: s.closed, currentKey: s.currentKey, reads: s.reads,
+    visits: s.visits.map(({ cap, skel: _skel, verified, ...v }) => ({ ...v, verified: !!verified, canReprocess: !!cap || s.currentKey === v.key })),
+    placeholders: [...s.pz.values], handles: [...s.handles.keys()],
+  }));
+}

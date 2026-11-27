@@ -35,6 +35,18 @@ export class Pseudonymizer {
     this.purpose = norm(purpose);
   }
 
+  /** For in-memory session storage (chrome.storage.session): placeholders stay stable across a restart. */
+  toJSON() {
+    return { mode: this.mode, values: [...this.values], byValue: [...this.byValue], counters: this.counters };
+  }
+  static fromJSON(j: { mode: PiiMode; values: [string, string][]; byValue: [string, string][]; counters: Record<string, number> }): Pseudonymizer {
+    const p = new Pseudonymizer(j.mode);
+    j.values.forEach(([k, v]) => p.values.set(k, v));
+    j.byValue.forEach(([k, v]) => p.byValue.set(k, v));
+    Object.assign(p.counters, j.counters);
+    return p;
+  }
+
   private mentioned(v: string): boolean {
     return mentionedIn(this.purpose, v);
   }

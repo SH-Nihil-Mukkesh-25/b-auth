@@ -9,7 +9,7 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2022",
     rollupOptions: {
-      input: { sidepanel: resolve(__dirname, "sidepanel.html"), background: resolve(__dirname, "src/background.ts") },
+      input: { sidepanel: resolve(__dirname, "sidepanel.html"), offscreen: resolve(__dirname, "offscreen.html"), background: resolve(__dirname, "src/background.ts") },
       output: { entryFileNames: (c) => (c.name === "background" ? "background.js" : "assets/[name]-[hash].js") },
     },
   },
