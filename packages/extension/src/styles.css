@@ -34,3 +34,18 @@ button.danger { color:var(--err); } button.link { border:0; text-align:left; col
 .payload { max-height:260px; overflow:auto; background:rgba(127,127,127,.08); border-radius:8px; padding:8px; font:11px/1.45 ui-monospace, monospace; white-space:pre; margin:0; }
 .rules { margin:4px 0 0; padding-left:18px; font-size:12px; display:flex; flex-direction:column; gap:3px; }
 select { padding:6px 8px; border-radius:8px; border:1px solid var(--bd); background:transparent; color:inherit; }
+/* shared-tab sessions */
+.col-right { display:flex; gap:8px; align-items:center; }
+.pages { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.page { border:1px solid var(--bd); border-radius:10px; padding:6px 8px; display:flex; flex-direction:column; gap:4px; }
+.page.current { border-color:var(--ac); box-shadow:0 0 0 1px var(--ac) inset; }
+.page-head { display:flex; gap:8px; align-items:center; border:0; padding:0; text-align:left; width:100%; }
+.page .sub { justify-content:flex-start; padding-left:22px; }
+.st { width:14px; text-align:center; } .st.done { color:var(--ok); } .st.error { color:var(--err); } .st.queued, .st.processing { color:var(--warn); }
+.st.processing { animation:spin 1s linear infinite; display:inline-block; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.layout { font:600 11px ui-monospace, monospace; border:1.5px solid; border-radius:6px; padding:1px 5px; flex:none; }
+.detail { display:flex; flex-direction:column; gap:6px; padding-left:22px; }
+.tabs li { display:flex; gap:8px; align-items:center; padding:6px; border:1px solid var(--bd); border-radius:8px; }
+.tabs li.active-tab { border-color:var(--ac); }
+details > summary { cursor:pointer; }

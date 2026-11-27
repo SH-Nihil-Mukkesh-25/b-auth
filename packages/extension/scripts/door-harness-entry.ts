@@ -96,7 +96,7 @@ async function prepare() {
     let pii: [string, string][] = [];
     const tab = { tabId: 1, url: ex.url, title: ex.title, host: location.host };
     const t0 = performance.now();
-    const res = await runBundle({ code: "a#1", tabs: [tab], createdAt: 0, expiresAt: Date.now() + 6e5, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false }, opts.purpose ?? "", {
+    const res = await runBundle({ code: "a#1", tabs: [tab], createdAt: 0, expiresAt: Date.now() + 6e5, revoked: false }, opts.purpose ?? "", {
       nano, inputQuota: 9000, maxChars: 100000, judgeBudgetChars: 100000,
       capture: async () => ({ lines: ex.lines, parts: ex.parts, tree: ex.tree, url: ex.url }),
       stash: (h) => h.forEach((val, k) => handles.set(k, val)),

@@ -2,7 +2,7 @@
 
 **Let a coding agent read a signed-in browser page, with personal data and secrets removed before the agent sees anything.**
 
-B-Auth is a Chrome extension plus a small local MCP server. You pick the tabs you want to share, get a short access code (`a#1`), and give that code to your coding agent. The agent asks for the page through MCP, and only cleaned text comes back.
+B-Auth is a Chrome extension plus a small local MCP server. You share a tab and get a short access code (`a#1`), valid for the time you choose. As you browse in that tab, every page or view you open is captured and cleaned on your device. Give the code to your coding agent: it asks through MCP and gets the cleaned text of every page you visited in that tab.
 
 > Status: working prototype, tested on Windows with OpenCode. See [What works](#what-works-and-what-does-not) before relying on it.
 
@@ -20,12 +20,12 @@ B-Auth is a Chrome extension plus a small local MCP server. You pick the tabs yo
 
 ## How it works
 
-You pick tabs in the side panel and get an access code. The agent uses the code; everything below happens after that.
+You share a tab in the side panel and get an access code. Pages are processed as you browse; the agent's read returns them all.
 
 ```mermaid
 flowchart TB
     A["Coding agent<br/>bauth_read(code, purpose)"]
-    B["Local MCP server<br/>127.0.0.1 only<br/>checks code, expiry, reads left"]
+    B["Local MCP server<br/>127.0.0.1 only<br/>checks code and expiry"]
     C["Chrome extension<br/>side panel, tab-bound capture"]
 
     A --> B --> C
@@ -229,7 +229,7 @@ Clients without custom slash commands can say: "Use the bauth_read tool with cod
    Get-Content mcp-server\PAIRING_CODE.txt
    ```
 2. Open the side panel, enter the 6 digits, click **Pair**.
-3. Tick the tabs, choose expiry and read limit, click **Create access code**, and accept the permission prompt.
+3. Choose how long to share (5 min to 4 h), click **Share** next to the tab, and accept the permission prompt. Then browse normally: each page you open appears under the code with a coloured layout chip (same colour = same layout), and the toolbar icon shows ✓ once the page you are on is ready.
 4. In the agent: `/bauth a#1 why is the export failing`.
 
 A new pairing code is generated each time the server starts. Closing the agent stops the server.

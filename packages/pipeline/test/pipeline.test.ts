@@ -30,7 +30,7 @@ describe("regressions from the first live run", () => {
 
 describe("regressions from the Gmail run", () => {
   const b = { code: "a#1", tabs: [{ tabId: 1, url: "http://x.test/a", title: "Payment Details - me@example.com - Mail", host: "x.test" }],
-    createdAt: 0, expiresAt: 1, mode: "timed" as const, maxReads: 3, readsUsed: 0, revoked: false };
+    createdAt: 0, expiresAt: 1, revoked: false };
   const lines = ["Payment Details", "Inbox", "Sender", "11:41 PM", "to me", "Received Payment", "username : demo", "password : j3dnuh32d", "contact number : 38478374873847"];
   it("redacts personal data in the tab title", async () => {
     const res = await runBundle(b, "details", {
@@ -83,7 +83,7 @@ describe("select + frames", () => {
   it("runBundle accepts extractor lines and notes when a big page is cut down", async () => {
     const lines = Array.from({ length: 400 }, (_, i) => `row ${i} lorem ipsum dolor sit amet consectetur`);
     const b = { code: "a#1", tabs: [{ tabId: 1, url: "http://x.test/a", title: "A", host: "x.test" }],
-      createdAt: 0, expiresAt: 1, mode: "timed" as const, maxReads: 3, readsUsed: 0, revoked: false };
+      createdAt: 0, expiresAt: 1, revoked: false };
     const res = await runBundle(b, "row 7", {
       nano: async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] }),
       inputQuota: 9000, maxChars: 100000, judgeBudgetChars: 3000,
@@ -114,7 +114,7 @@ describe("detect+enforce", () => {
 
 describe("orchestrator", () => {
   const bundle = { code: "a#1", tabs: [{ tabId: 1, url: "http://x.test/a", title: "A", host: "x.test" }],
-    createdAt: 0, expiresAt: 1, mode: "timed" as const, maxReads: 3, readsUsed: 0, revoked: false };
+    createdAt: 0, expiresAt: 1, revoked: false };
   it("fails closed when Nano is unavailable", async () => {
     await expect(runBundle(bundle, "", {
       nano: async () => { throw new NanoUnavailable(); }, inputQuota: 9000, maxChars: 10,

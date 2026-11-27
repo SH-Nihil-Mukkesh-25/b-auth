@@ -7,7 +7,7 @@ import {
 const quietNano: NanoEngine = async () => JSON.stringify({ drop: [], injection: [], secret: [], pii: [] });
 const bundle: AccessBundle = {
   code: "a#1", tabs: [{ tabId: 1, url: "https://ag.example.com/analytics/dashboard", title: "Receivables - ops@acme.io", host: "ag.example.com" }],
-  createdAt: 0, expiresAt: Date.now() + 1e6, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false,
+  createdAt: 0, expiresAt: Date.now() + 1e6, revoked: false,
 };
 const ROWS = [
   "Invoice | Customer | Status | Due Date | Total",
