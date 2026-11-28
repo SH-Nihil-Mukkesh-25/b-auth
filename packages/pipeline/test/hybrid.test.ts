@@ -7,6 +7,7 @@ const mockState = vi.hoisted(() => ({
   inferenceSource: "ON_DEVICE" as "ON_DEVICE" | "IN_CLOUD",
   lastMode: undefined as string | undefined,
   generateCalls: 0,
+  localPrompts: [] as unknown[],
 }));
 
 vi.mock("firebase/ai", () => ({
@@ -49,7 +50,14 @@ vi.stubGlobal("chrome", {
 
 vi.stubGlobal("LanguageModel", {
   availability: async () => mockState.availability,
-  create: async () => ({ inputQuota: 9000, destroy: () => {} }),
+  create: async () => ({
+    inputQuota: 9000,
+    prompt: async (input: unknown) => {
+      mockState.localPrompts.push(input);
+      return JSON.stringify({ drop: [], injection: [], secret: [], pii: [] });
+    },
+    destroy: () => {},
+  }),
 });
 
 const ai = await import("../../extension/src/ai");
@@ -61,6 +69,7 @@ describe("hybrid inference toggle (ai.ts)", () => {
     mockState.inferenceSource = "ON_DEVICE";
     mockState.lastMode = undefined;
     mockState.generateCalls = 0;
+    mockState.localPrompts = [];
   });
 
   it("defaults hybridMode to false and persists changes in chrome.storage.local", async () => {
@@ -77,12 +86,14 @@ describe("hybrid inference toggle (ai.ts)", () => {
     expect(mockState.generateCalls).toBe(0);
   });
 
-  it("strict mode returns ON_DEVICE when Nano is ready", async () => {
+  it("strict mode uses the local Prompt API without creating a Firebase AI model", async () => {
     mockState.availability = "available";
     mockState.inferenceSource = "ON_DEVICE";
     const res = await ai.nanoEngineWithSource("prompt", {});
-    expect(mockState.lastMode).toBe("only_on_device");
     expect(res.source).toBe("ON_DEVICE");
+    expect(mockState.generateCalls).toBe(0);
+    expect(mockState.lastMode).toBeUndefined();
+    expect(mockState.localPrompts).toEqual([[{ role: "user", content: [{ type: "text", value: "prompt" }] }]]);
   });
 
   it("hybrid mode uses PREFER_ON_DEVICE and falls back to IN_CLOUD when Nano is unavailable", async () => {

@@ -29,15 +29,79 @@ function getAi() {
 
 // ---------- hybrid mode setting ----------
 const HYBRID_KEY = "bauthHybridMode";
+let hybridModeCache: boolean | undefined;
+
+/**
+ * The offscreen document can briefly be created with a partial Chrome API
+ * during extension reloads. Inference must stay available in strict mode.
+ */
+function localStorageArea(): chrome.storage.StorageArea | undefined {
+  return typeof chrome === "undefined" ? undefined : chrome.storage?.local;
+}
+
 export async function getHybridMode(): Promise<boolean> {
-  const r = await chrome.storage.local.get(HYBRID_KEY);
-  return r[HYBRID_KEY] === true;
+  if (hybridModeCache !== undefined) return hybridModeCache;
+  const local = localStorageArea();
+  if (!local) return false;
+  try {
+    const r = await local.get(HYBRID_KEY);
+    return hybridModeCache = r[HYBRID_KEY] === true;
+  } catch {
+    // Strict mode is the safe fallback when persistent extension storage is unavailable.
+    return false;
+  }
 }
 export async function setHybridMode(on: boolean): Promise<void> {
-  await chrome.storage.local.set({ [HYBRID_KEY]: on });
+  hybridModeCache = on;
+  const local = localStorageArea();
+  if (local) await local.set({ [HYBRID_KEY]: on });
+}
+if (typeof chrome !== "undefined") {
+  chrome.storage?.onChanged?.addListener((changes, area) => {
+    if (area === "local" && changes[HYBRID_KEY]) hybridModeCache = changes[HYBRID_KEY].newValue === true;
+  });
 }
 
 let warmed = false;
+const INITIAL_TIMEOUT_MS = 180_000;
+const WARM_TIMEOUT_MS = 60_000;
+
+function timeoutAfter(ms: number) {
+  return new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`on-device call timed out after ${ms / 1000}s`)), ms));
+}
+
+/**
+ * Strict mode deliberately uses Chrome's Prompt API directly. It must not
+ * construct a Firebase client, request App Check, or have any cloud fallback.
+ */
+async function runLocalNano(prompt: string, schema: object): Promise<string> {
+  const LM = (globalThis as any).LanguageModel;
+  if (!LM) throw new NanoUnavailable("Gemini Nano is unavailable");
+
+  let session: any;
+  try {
+    const availability = await LM.availability();
+    if (availability !== "available") throw new NanoUnavailable(`Gemini Nano is ${availability}`);
+
+    session = await LM.create();
+    const limit = warmed ? WARM_TIMEOUT_MS : INITIAL_TIMEOUT_MS;
+    const t0 = performance.now();
+    const text = await Promise.race([
+      session.prompt([{ role: "user", content: [{ type: "text", value: prompt }] }], { responseConstraint: schema }),
+      timeoutAfter(limit),
+    ]);
+    warmed = true;
+    console.log(`[bauth] local Nano call ${Math.round(performance.now() - t0)}ms, prompt ${prompt.length} chars`);
+    return text;
+  } catch (error: any) {
+    if (error instanceof NanoUnavailable) throw error;
+    console.error("[bauth] local Nano error", error);
+    throw new NanoUnavailable(`On-device inference failed: ${error?.message ?? error}`);
+  } finally {
+    session?.destroy?.();
+  }
+}
+
 /** Load the on-device model ahead of the first read. Returns how long it took (ms). */
 export async function warmUpNano(): Promise<number> {
   const t0 = performance.now();
@@ -58,24 +122,21 @@ export const nanoEngine: NanoEngine = async (prompt, schema) => {
 /** Like nanoEngine, but also returns whether the call ran on-device or in the cloud. */
 export async function nanoEngineWithSource(prompt: string, schema: object): Promise<{ text: string; source: InferenceSource }> {
   const hybrid = await getHybridMode();
-  const mode = hybrid ? InferenceMode.PREFER_ON_DEVICE : InferenceMode.ONLY_ON_DEVICE;
 
   if (!hybrid) {
-    // Strict: fail if Nano is not ready (original behaviour).
-    const probe = await probeNano();
-    if (probe.state !== "ready") throw new NanoUnavailable(`Gemini Nano is ${probe.state}`);
+    return { text: await runLocalNano(prompt, schema), source: "ON_DEVICE" };
   }
 
   try {
     const model = getGenerativeModel(getAi(), {
-      mode,
+      mode: InferenceMode.PREFER_ON_DEVICE,
       onDeviceParams: { promptOptions: { responseConstraint: schema } },
     } as any);
-    const limit = warmed ? 60_000 : 180_000;
+    const limit = warmed ? WARM_TIMEOUT_MS : INITIAL_TIMEOUT_MS;
     const t0 = performance.now();
     const res = await Promise.race([
       model.generateContent(prompt),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`on-device call timed out after ${limit / 1000}s`)), limit)),
+      timeoutAfter(limit),
     ]);
     warmed = true;
     // The SDK exposes inferenceSource on the response (JS SDK v12.5.0+).
