@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="packages/extension/public/icons/logo-full.png" alt="B-Auth" width="320">
+  <img src="images/logo-white-text.png" alt="B-Auth" width="320">
 </h1>
 
 <p align="center"><b>Let a coding agent read a signed-in browser page, with personal data and secrets removed before the agent sees anything.</b></p>
