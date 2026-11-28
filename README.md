@@ -20,38 +20,40 @@ B-Auth is a Chrome extension plus a small local MCP server. You pick the tabs yo
 
 ## How it works
 
-You pick tabs in the side panel and get an access code. The agent uses the code; everything below happens after that.
+You pick tabs in the side panel and get an access code (`a#1`). The agent requests the page with that code; everything below runs locally before any text reaches the agent.
 
 ```mermaid
 flowchart TB
-    A["Coding agent<br/>bauth_read(code, purpose)"]
-    B["Local MCP server<br/>127.0.0.1 only<br/>checks code, expiry, reads left"]
-    C["Chrome extension<br/>side panel, tab-bound capture"]
+    classDef actor fill:#FFF8F2,stroke:#D2691E,stroke-width:1.5px,color:#1A1A2E
+    classDef bridge fill:#FCE9DA,stroke:#D2691E,stroke-width:1.5px,color:#1A1A2E
+    classDef step fill:#FFFFFF,stroke:#E8D5C6,stroke-width:1.2px,color:#1A1A2E
+    classDef nano fill:#EDEFFF,stroke:#6C63FF,stroke-width:1.8px,color:#1A1A2E
+    classDef out fill:#E6F7EE,stroke:#22A85A,stroke-width:1.8px,color:#1A1A2E
+    classDef opt fill:#FAFAFA,stroke:#B8A89A,stroke-dasharray:5 4,color:#5C5C7A
+
+    A["Coding Agent<br/>bauth_read(code, purpose)"]:::actor
+    B["Local MCP Server<br/>127.0.0.1:8765 · checks code, expiry & read cap"]:::bridge
+    C["B-Auth Chrome Extension<br/>Side panel · tab-bound DOM capture"]:::bridge
 
     A --> B --> C
 
-    subgraph DEVICE["On your device"]
+    subgraph DEVICE["On-Device Privacy Pipeline"]
         direction LR
-        S1["1 Extract (code)<br/>visible text only"]
-        S2["2 Shrink (code)<br/>lines relevant<br/>to your purpose"]
-        S3["3 Detect (code)<br/>keys, PII<br/>regex + checksums"]
-        S4["4 Gemini Nano<br/>on-device judge<br/>labels only<br/>fails closed"]
-        S5["5 Enforce (code)<br/>redact, handles,<br/>withhold injections"]
+        S1["1. Extract<br/>Visible text only"]:::step
+        S2["2. Shrink<br/>Relevant lines"]:::step
+        S3["3. Detect<br/>Regex + checksums"]:::step
+        S4["4. Gemini Nano<br/>On-device judge<br/>fails closed"]:::nano
+        S5["5. Enforce<br/>Redact, handles &<br/>drop injections"]:::step
         S1 --> S2 --> S3 --> S4 --> S5
     end
 
     C --> DEVICE
-    DEVICE -->|"cleaned text"| R["Agent receives<br/>cleaned Markdown + receipt"]
-    DEVICE -.->|"optional: merge tabs,<br/>shorten long text"| G["Cloud Gemini<br/>cleaned text only,<br/>output re-scanned"]
+    DEVICE -->|"Cleaned Markdown + Receipt"| R["Agent receives safe output<br/>Secrets stay in browser (.env.local handoff)"]:::out
+    DEVICE -.->|"Optional: merge tabs / condense"| G["Cloud Gemini<br/>Cleaned text only · re-scanned"]:::opt
     G -.-> R
+    R ~~~ F["Firebase (optional)<br/>Metadata-only Firestore audit"]:::opt
 
-    F["Firebase (optional): Firestore audit with metadata only"]
-    R ~~~ F
-
-    style S4 fill:#dbe7f5,stroke:#2f6fb5,stroke-width:2px
-    style DEVICE fill:#f3f3f3,stroke:#999
-    style G stroke-dasharray: 5 5
-    style F stroke-dasharray: 5 5
+    style DEVICE fill:#FFF8F2,stroke:#F0E3D8,stroke-width:1.5px,color:#2A211C
 ```
 
 Solid arrows are the default path. Dashed boxes are optional and off unless Firebase is set up. Of the Firebase services in the original design, only the Firestore audit write exists in code, and it has not been confirmed against a real project.
@@ -84,9 +86,9 @@ Rules the design keeps to:
 
 ### Screenshots
 
-**Extension side panel**: paired, Nano ready, tabs picked, access code `a#1` created.
+**Extension side panel (`ui-reskin`)**: 4-tab navigation (`Access`, `Receipt`, `Secrets`, `Status`), 6-digit bridge pairing, tab badges (`Code`, `AI`, `Sensitive`), expiry/read-cap policy controls, and on-device receipt & secret handoff views.
 
-![Side panel](images/extension-side-panel.png)
+![Side panel — Grant secure access](images/ui-reskin-access.jpg)
 
 **Access valid**: the agent reads a Vercel deployments page and answers from it. A personal-data field was redacted (`[redacted:pii]`).
 
@@ -126,7 +128,7 @@ Rules the design keeps to:
 - The evaluation harness (leak rate, recall, latency over a real page set).
 - A second PII pass with Presidio on the server, and a larger secret ruleset (gitleaks-style).
 - Outline-first reads (table of contents, then sections on demand).
-- The polished side panel (shadcn / Aceternity). The current UI is plain CSS.
+- **Side panel UI (`ui-reskin`):** Reskinned in warm light theme with Plus Jakarta Sans & JetBrains Mono, 6-box bridge pairing, 4-tab bottom navigation (`Access`, `Receipt`, `Secrets`, `Status`), tab classification badges (`Code`, `AI`, `Sensitive`), and `.env.local` secret handoff views.
 - Authentication on the local control port, pairing that survives a server restart, a Chrome Web Store build, CI, and macOS/Linux testing.
 
 **Known limits:**
