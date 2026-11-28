@@ -1,8 +1,10 @@
 """T3.2/T3.4 Localhost WebSocket bridge to the extension."""
 import asyncio
 import json
+import os
 import secrets
 import uuid
+from pathlib import Path
 from typing import Any, Optional
 
 from websockets.asyncio.server import serve
@@ -32,6 +34,10 @@ class Bridge:
         self._server = None
         self.start_error = ""
         self.write_pairing_file = False
+        # Long-lived token: after one pairing with the 6-digit code, the extension reconnects with this token on
+        # every later server start (new OpenCode sessions included), so the code is needed only once.
+        self.token_path = Path.home() / ".bauth" / "pairing-token"
+        self._token: Optional[str] = None
         self.mint = mint_app_check_token  # replaced in tests
         self.policy_fn = get_policy  # replaced in tests
         self.recipes = recipe_store  # replaced in tests
@@ -78,9 +84,12 @@ class Bridge:
                 msg = json.loads(raw)
                 t = msg.get("type")
                 if not authed:
-                    if t == "hello" and secrets.compare_digest(str(msg.get("pairing", "")), self.pairing):
+                    by_code = t == "hello" and secrets.compare_digest(str(msg.get("pairing", "")), self.pairing)
+                    tok = self.token()
+                    by_token = t == "hello" and bool(msg.get("token")) and tok is not None and secrets.compare_digest(str(msg["token"]), tok)
+                    if by_code or by_token:
                         authed, self.ws = True, ws
-                        await ws.send(json.dumps({"type": "hello_ok"}))
+                        await ws.send(json.dumps({"type": "hello_ok", "token": self.token(create=True)}))
                         await self._send_policy(ws)
                         continue
                     await ws.close(1008, "unpaired")
@@ -93,6 +102,24 @@ class Bridge:
             for f in self._pending.values():
                 if not f.done():
                     f.set_exception(BauthError("EXTENSION_DISCONNECTED", "Extension disconnected"))
+
+    def token(self, create: bool = False) -> Optional[str]:
+        """The saved pairing token (user-only file). Created at the first successful code pairing."""
+        if self._token:
+            return self._token
+        try:
+            self._token = self.token_path.read_text().strip() or None
+        except OSError:
+            self._token = None
+        if self._token is None and create:
+            self._token = secrets.token_urlsafe(32)
+            try:
+                self.token_path.parent.mkdir(parents=True, exist_ok=True)
+                self.token_path.write_text(self._token)
+                os.chmod(self.token_path, 0o600)
+            except OSError as e:
+                log.warning("could not save pairing token (%s); pairing will be needed after restarts", type(e).__name__)
+        return self._token
 
     async def _send_policy(self, ws) -> None:
         try:

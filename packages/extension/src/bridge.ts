@@ -13,15 +13,17 @@ export class BridgeClient {
   onPolicy: (p: { values: Policy; source: string }) => void = () => {};
   onRequest: (m: Extract<ServerMsg, { type: "capture_request" }>) => void = () => {};
 
-  connect(pairing: string, port = 8765): Promise<void> {
+  /** cred: the 6-digit code (first time) or the saved pairing token (every time after). */
+  token: string | null = null;
+  connect(cred: { pairing?: string; token?: string }, port = 8765): Promise<void> {
     return new Promise((resolve, reject) => {
       this.set("connecting");
       const ws = new WebSocket(`ws://127.0.0.1:${port}`);
       this.ws = ws;
-      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", pairing }));
+      ws.onopen = () => ws.send(JSON.stringify({ type: "hello", ...cred }));
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data) as ServerMsg;
-        if (m.type === "hello_ok") { this.set("paired"); resolve(); }
+        if (m.type === "hello_ok") { this.token = m.token ?? null; this.set("paired"); resolve(); }
         else if (m.type === "capture_request") this.onRequest(m);
         else if (m.type === "policy") { this.policy = { values: m.values, source: m.source }; this.onPolicy(this.policy); }
         else if (m.type === "appcheck_token") { this.pending.get(m.id)?.(m); this.pending.delete(m.id); }

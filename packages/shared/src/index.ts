@@ -35,13 +35,13 @@ export interface Policy {
   pii_mode?: "tokenize" | "redact";
 }
 export type ServerMsg =
-  | { type: "hello_ok" }
+  | { type: "hello_ok"; token?: string }
   | { type: "policy"; values: Policy; source: "remote-config" | "template" | string }
   | { type: "appcheck_token"; id: string; token?: string; expireTimeMillis?: number; error?: string }
   | { type: "capture_request"; id: string; code: string; purpose?: string }
   | { type: "recipe_result"; id: string; recipe?: { regions: unknown[]; fields: unknown[]; model: string; createdAt: number } | null; stale?: string | null; others?: number; candidates?: { regions: unknown[]; fields: unknown[]; fingerprint: string; model: string; createdAt: number }[]; ok?: boolean; error?: string };
 export type ClientMsg =
-  | { type: "hello"; pairing: string }
+  | { type: "hello"; pairing?: string; token?: string }
   | { type: "appcheck_request"; id: string; appId: string }
   | { type: "recipe_get"; id: string; host: string; path: string; fingerprint: string }
   | { type: "recipe_put"; id: string; host: string; path: string; fingerprint: string; recipe: { regions: unknown[]; fields: unknown[] }; skeleton: unknown; model: string }

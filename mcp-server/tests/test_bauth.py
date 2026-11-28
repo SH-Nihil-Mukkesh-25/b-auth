@@ -23,6 +23,8 @@ def bundle(code="a#1", **kw):
 async def start():
     reg = Registry()
     br = Bridge(reg, EXT, port=0)
+    import tempfile, pathlib
+    br.token_path = pathlib.Path(tempfile.mkdtemp()) / "pairing-token"  # never the user's real token
     br.policy_fn = lambda: {"values": {"allow_cloud_recipes": "ask"}, "source": "test"}
     br.mint = lambda app_id: {"token": "tok-for-" + app_id, "expireTimeMillis": 1}
     await br.start()
@@ -36,7 +38,8 @@ def url(br):
 async def pair(br):
     ws = await connect(url(br), origin=f"chrome-extension://{EXT}")
     await ws.send(json.dumps({"type": "hello", "pairing": br.pairing}))
-    assert json.loads(await ws.recv())["type"] == "hello_ok"
+    ok = json.loads(await ws.recv())
+    assert ok["type"] == "hello_ok" and len(ok["token"]) > 30
     pol = json.loads(await ws.recv())
     assert pol["type"] == "policy" and pol["values"]["allow_cloud_recipes"] == "ask"
     return ws
@@ -236,3 +239,32 @@ def test_render_shows_the_tab_pathway():
     assert out.startswith("_1 page still processing_")
     assert "## x.test/receivables — T (layout 3fa9c1d2e4b5" in out and "visited 2x" in out
     assert "## x.test/ledger" in out
+
+
+async def test_pair_once_then_reconnect_with_token():
+    """The 6-digit code is needed once; afterwards (also after a server restart) the saved token is enough."""
+    reg, br = await start()
+    try:
+        ws = await pair(br)
+        await ws.close()
+        token = br.token()
+        assert token and br.token_path.read_text() == token
+    finally:
+        await br.stop()
+    # a new server process: new code, same token file
+    br2 = Bridge(Registry(), EXT, port=0)
+    br2.token_path = br.token_path
+    br2.policy_fn = br.policy_fn
+    await br2.start()
+    try:
+        assert br2.pairing != "" and br2.token() == token
+        ws = await connect(url(br2), origin=f"chrome-extension://{EXT}")
+        await ws.send(json.dumps({"type": "hello", "token": token}))
+        assert json.loads(await ws.recv())["type"] == "hello_ok"
+        await ws.close()
+        bad = await connect(url(br2), origin=f"chrome-extension://{EXT}")
+        await bad.send(json.dumps({"type": "hello", "token": "guess"}))
+        with pytest.raises(Exception):
+            await bad.recv()
+    finally:
+        await br2.stop()

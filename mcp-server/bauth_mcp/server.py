@@ -79,7 +79,13 @@ def local_list() -> str:
 
 
 def local_status() -> str:
-    return f"paired={bridge.paired} nano_ready={bridge.nano_ready}"
+    if bridge.paired:
+        return f"paired=True nano_ready={bridge.nano_ready}"
+    if bridge.token():
+        return ("paired=False (the extension reconnects on its own within ~20 s; if it does not, open the B-Auth panel). "
+                f"First-time pairing code: {bridge.pairing}")
+    return (f"paired=False. Pairing code: {bridge.pairing} - enter it once in the B-Auth side panel; "
+            "after that the extension reconnects by itself, also after the server restarts.")
 
 
 # ---- control port: lets other local MCP processes use this bridge ----
@@ -171,7 +177,8 @@ async def bauth_list() -> str:
 
 @mcp.tool()
 async def bauth_status() -> str:
-    """Report whether the extension is paired and Gemini Nano is ready."""
+    """Report whether the B-Auth extension is paired and Gemini Nano is ready. If it is not paired, this shows the
+    6-digit pairing code: tell the user to enter it once in the B-Auth side panel (later restarts reconnect by themselves)."""
     return (await remote("status") + " (via proxy)") if mode == "proxy" else local_status()
 
 

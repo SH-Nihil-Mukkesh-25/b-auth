@@ -69,7 +69,7 @@ export function App() {
       {!paired && !status.pairingSaved && (
         <section className="card">
           <h3>Pair with the local server</h3>
-          <p className="muted">Start the B-Auth server, then enter the 6-digit code it shows (also in mcp-server/PAIRING_CODE.txt). It is remembered until the server restarts.</p>
+          <p className="muted">Needed once. Ask your coding agent for the code (it calls <code>bauth_status</code>), or see mcp-server/PAIRING_CODE.txt. After this the extension reconnects by itself, also when your agent restarts the server.</p>
           <input inputMode="numeric" maxLength={6} placeholder="000000" value={pairing} onChange={(e) => setPairing(e.target.value)} className="otp" />
           <button className="primary" onClick={() => P.pair(pairing.trim())} disabled={pairing.length !== 6}>Pair</button>
           {status.pairError && <p className="err">{status.pairError}</p>}

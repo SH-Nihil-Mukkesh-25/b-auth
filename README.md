@@ -188,15 +188,12 @@ Clients without custom slash commands can say: "Use the bauth_read tool with cod
 
 ### 6. Pair and read
 
-1. Start your agent so it launches the server, then read the pairing code:
-   ```powershell
-   Get-Content mcp-server\PAIRING_CODE.txt
-   ```
-2. Open the side panel, enter the 6 digits, click **Pair**.
+1. **Pair once.** Start your agent (it launches the server) and ask it *"what's the B-Auth pairing code?"*: it calls `bauth_status`, which shows the 6 digits while the extension is not paired. (The code is also in `mcp-server/PAIRING_CODE.txt`.)
+2. Open the side panel, enter the 6 digits, click **Pair**. That's the only time: the server then gives the extension a long-lived token (kept in `~/.bauth/pairing-token`, readable only by you, and in the extension), and every later server start (new agent sessions too) reconnects by itself within about 20 seconds. To force a new pairing, delete that file.
 3. Choose how long to share (5 min to 4 h), click **Share** next to the tab, and accept the permission prompt. Then browse normally: each page you open appears under the code with a coloured layout chip (same colour = same layout), and the toolbar icon shows ✓ once the page you are on is ready.
 4. In the agent: `/bauth a#1 why is the export failing`.
 
-A new pairing code is generated each time the server starts. Closing the agent stops the server.
+Closing the agent stops the server; the extension reconnects when it starts again.
 
 ### 7. Try it on the demo data
 
