@@ -6,8 +6,6 @@
 
 B-Auth is a Chrome extension plus a small local MCP server. You share a tab and get a short access code (`a#1`), valid for the time you choose. As you browse in that tab, every page or view you open is captured and cleaned on your device. Give the code to your coding agent: it asks through MCP and gets the cleaned text of every page you visited in that tab.
 
-> Status: working prototype, tested on Windows with OpenCode. See [What works](#what-works-and-what-does-not) before relying on it.
-
 ## About
 
 **Who it is for:** engineers, support and ops teams, and data/analytics people who use a coding agent (OpenCode, Claude Code, Cursor, Codex and similar) and need it to look at internal web apps that hold real customer data.
@@ -40,7 +38,7 @@ Real apps hide, clip and re-style text in many ways, and a regex over the page H
 
 Measured: a test page with 68 planted markers (28 visible, 40 hidden) kept every visible one and leaked no hidden one; on the Next.js docs it matched 98.8% of the words Chrome renders, in about 24 ms for 2,340 nodes.
 
-**Open-source references.** We studied these; none is a dependency yet. but these served as good references
+**Open-source references.** We studied these; none is a dependency yet, but they served as good references.
 
 - [Defuddle](https://github.com/kepano/defuddle) and Mozilla Readability extract the "main content" of a page. They are built for articles and strip sidebars and comments, which would remove the table rows and ticket comments an agent needs from an app, so we wrote the extractor above instead. They remain an option for an article mode.
 - [Palo Alto Unit 42's field report on web-based prompt injection](https://unit42.paloaltonetworks.com/ai-agent-prompt-injection/) and the [OWASP LLM prompt-injection cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html) shaped which hiding tricks we remove and why a pattern check still runs on visible text.
@@ -77,40 +75,6 @@ The side panel, captured from the mock preview with sample data (`npm run dev -w
 
 ![retract](images/retract.png)
 
-## What works and what does not
-
-**Verified by running it** (Windows, Chrome with Gemini Nano, OpenCode):
-
-- Pairing the extension with the local server; creating access codes for one or several tabs.
-- Reading through OpenCode via MCP, with the result shown in OpenCode.
-- Gemini Nano judging on-device. Warm calls took about 4 to 10 seconds per 1,000 to 2,500 characters.
-- Redacting emails and phones, turning keys into handles, withholding injection text (demo dashboard), and redacting a password and phone number in a real Gmail message.
-- The page extractor, tested in a Chromium browser against a page with 68 planted markers (28 visible, 40 hidden): all visible kept, no hidden leaked. On the Next.js docs it matched 98.8% of the words Chrome renders. Real reads of a Vercel deployments page and a Gmail message worked.
-
-**Implemented, covered by unit tests only (not confirmed live):**
-
-- Expiry, read limit and revoke. The server enforces them, and `pytest` covers each case.
-- Fail-closed `NANO_UNAVAILABLE` with no cloud call.
-- Writing a handle to `.env.local` from the receipt, and the `TAB_NOT_RENDERED` guard.
-- Merging iframe content (the merge logic is tested; the in-extension frame capture is not).
-
-**Not built yet:**
-
-- Firestore audit rules, Remote Config policy, Firebase Auth and App Check. The server can write a metadata-only audit record if Firestore exists, which has not been checked.
-- A "release" button to hand a redacted value to the agent on purpose.
-- The evaluation harness (leak rate, recall, latency over a real page set).
-- A second PII pass with Presidio on the server, and a larger secret ruleset (gitleaks-style).
-- Outline-first reads (table of contents, then sections on demand).
-- The polished side panel (shadcn / Aceternity). The current UI is plain CSS.
-- Authentication on the local control port, pairing that survives a server restart, a Chrome Web Store build, CI, and macOS/Linux testing.
-
-**Known limits:**
-
-- Nano is small and slow. Big pages are cut down to the lines that best match your purpose, so a vague purpose on a large page can leave out something you needed (the receipt says how many lines were left out).
-- Prompt-injection defense is best effort: hidden-text removal, pattern checks and Nano labels. Treat returned content as untrusted.
-- Canvas-rendered apps (Google Docs and similar) return little or nothing. Virtualised lists expose only the rows currently rendered. Closed shadow DOM and cross-origin frames depend on extension permissions.
-- The optional cloud step returned a 403 in our project, so it has not been exercised successfully.
-
 ## Setup
 
 ### Requirements
@@ -123,7 +87,7 @@ The side panel, captured from the mock preview with sample data (`npm run dev -w
 ### 1. Install
 
 ```powershell
-git clone <this repo> B-Auth
+git clone https://github.com/SaiNivedh26/b-auth.git B-Auth
 cd B-Auth
 npm install
 python -m venv .venv
@@ -234,25 +198,21 @@ Unit tests do not prove the live flow. To test the extractor in a real browser, 
 | `UNKNOWN_CODE` | The server was restarted, so it forgot the code. Re-pair and create a new code. |
 | Cloud step 403 | Enable the Firebase AI Logic API for your project and check API key restrictions, or turn off "Allow cloud condense". |
 
-## Layout
+## Developers
 
-```
-packages/shared/        types for the extension <-> server protocol
-packages/pipeline/      pure TypeScript: strip, detect, chunk, select, judge, enforce, cloud, orchestrator (+ tests)
-packages/extension/     Chrome MV3 side panel, in-page extractor (src/extract.ts), Firebase AI wrapper
-mcp-server/             Python MCP server (bauth_mcp): tools, WebSocket bridge, registry, .env.local writer, audit
-apps/demo-dashboard/    React demo app with planted fake data and a hidden-content torture page
-opencode-demo/          OpenCode example config and /bauth command
-```
+B-Auth is built and maintained by:
 
-## Configuration
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `BAUTH_EXTENSION_ID` | none | Pins the allowed extension origin. Without it the server accepts any extension origin. Always set it. |
-| `BAUTH_PORT` | 8765 | Extension WebSocket (127.0.0.1 only) |
-| `BAUTH_CONTROL_PORT` | 8766 | Local port that lets a second MCP process forward to the first. It has no authentication, so it is reachable by any local process. |
-| `FIREBASE_SERVICE_ACCOUNT_KEY` | none | Path to a service-account file; enables metadata-only audit writes |
-| `GEMINI_API_KEY` | none | Reserved for the eval harness; currently unused |
-
-Never commit `.env`, `cred.json` or `firebase.config.ts`. They are git-ignored.
+<table>
+  <tr>
+    <td align="center" width="200">
+      <img src="https://github.com/SaiNivedh26.png?size=120" width="100" alt="Sai Nivedh"><br>
+      <b>Sai Nivedh</b><br>
+      <a href="https://github.com/SaiNivedh26">@SaiNivedh26</a>
+    </td>
+    <td align="center" width="200">
+      <img src="https://github.com/SH-Nihil-Mukkesh-25.png?size=120" width="100" alt="SH Nihil Mukkesh"><br>
+      <b>SH Nihil Mukkesh</b><br>
+      <a href="https://github.com/SH-Nihil-Mukkesh-25">@SH-Nihil-Mukkesh-25</a>
+    </td>
+  </tr>
+</table>
