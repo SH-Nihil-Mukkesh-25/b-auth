@@ -75,7 +75,6 @@ Rules the design keeps to:
 - Gemini Nano judging on-device. Warm calls took about 4 to 10 seconds per 1,000 to 2,500 characters.
 - Redacting emails and phones, turning keys into handles, withholding injection text (demo dashboard), and redacting a password and phone number in a real Gmail message.
 - The page extractor, tested in a Chromium browser against a page with 68 planted markers (28 visible, 40 hidden): all visible kept, no hidden leaked. On the Next.js docs it matched 98.8% of the words Chrome renders. Real reads of a Vercel deployments page and a Gmail message worked.
-- `TAB_MOVED` refusal (screenshot above).
 
 **Implemented, covered by unit tests only (not confirmed live):**
 
@@ -223,7 +222,6 @@ Unit tests do not prove the live flow. To test the extractor in a real browser, 
 | "Pairing rejected" | An old server still holds port 8765. Stop all `bauth_mcp` Python processes, restart the agent, read the new code. |
 | `bauth_status` says `NO_DAEMON` or port busy | Two agents or terminals started servers. Only one process owns the extension connection; the others forward to it. Restart the agent. |
 | `NANO_UNAVAILABLE` | Nano is not ready. Check the panel chip and `chrome://on-device-internals`. This is intended behavior, not a bug. |
-| `TAB_MOVED` | The tab navigated after the code was created. Create a new code. |
 | `TAB_NOT_RENDERED` | The tab was never shown or has no size. Bring it to the front and retry. |
 | `UNKNOWN_CODE` | The server was restarted, so it forgot the code. Re-pair and create a new code. |
 | Cloud step 403 | Enable the Firebase AI Logic API for your project and check API key restrictions, or turn off "Allow cloud condense". |
