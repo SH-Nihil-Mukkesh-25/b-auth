@@ -7,6 +7,14 @@ import { captureTab } from "./capture";
 import { lookupRecipe, markStale } from "./recipe-lookup";
 import { nanoEngine, probeNano, warmUpNano, type NanoState } from "./ai";
 
+import { Header } from "./ui/Header";
+import { BottomNav, type NavTab } from "./ui/BottomNav";
+import { PairScreen } from "./ui/PairScreen";
+import { AccessScreen } from "./ui/AccessScreen";
+import { ReceiptScreen } from "./ui/ReceiptScreen";
+import { SecretsScreen } from "./ui/SecretsScreen";
+import { StatusScreen } from "./ui/StatusScreen";
+
 const EXPIRY: [string, number | "once"][] = [["Once", "once"], ["5 min", 5], ["15 min", 15], ["1 h", 60]];
 const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 
@@ -36,6 +44,7 @@ export function App() {
   const counter = useRef(1);
   const bundlesRef = useRef<AccessBundle[]>([]);
   bundlesRef.current = bundles;
+  const [activeTab, setActiveTab] = useState<NavTab>("access");
 
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
   useEffect(() => {
@@ -129,98 +138,74 @@ export function App() {
     if (dir && v) bridge.send({ type: "secret_handoff", handle, value: v, projectDir: dir });
   }
 
-  const shown = useMemo(() => tabs.filter((t) => (t.title + t.host).toLowerCase().includes(filter.toLowerCase())), [tabs, filter]);
-  const active = bundles.filter((b) => !b.revoked && b.expiresAt > now && b.readsUsed < b.maxReads);
-  const nanoLabel = { ready: "Nano ready", downloadable: "Nano needs download", downloading: "Nano downloading", unavailable: "Nano unavailable" }[nano.state];
-
   return (
-    <div className="app">
-      <header>
-        <b>B-Auth</b>
-        <span className={`chip ${paired ? "ok" : "warn"}`}>{paired ? "Paired" : "Not paired"}</span>
-        <span className={`chip ${nano.state === "ready" ? "ok" : "warn"}`}>{nanoLabel}{warm ? ` · ${warm}` : ""}</span>
-      </header>
-
-      {!paired && (
-        <section className="card">
-          <h3>Pair with local server</h3>
-          <p className="muted">Start the MCP server (OpenCode does this), then enter the 6-digit code it prints to stderr.</p>
-          <input inputMode="numeric" maxLength={6} placeholder="000000" value={pairing} onChange={(e) => setPairing(e.target.value)} className="otp" />
-          <button className="primary" onClick={pair} disabled={pairing.length !== 6}>Pair</button>
-          {err && <p className="err">{err}</p>}
-        </section>
-      )}
+    <div className="app-shell">
+      <Header paired={paired} />
 
       {live && <div className="toast">{live}</div>}
 
-      <section className="card">
-        <h3>Tabs <span className="pill">{sel.size} selected</span></h3>
-        <input placeholder="Search tabs" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        <button className="link" onClick={() => setSel(new Set(shown.map((t) => t.id)))}>Select all</button>
-        <ul className="tabs">
-          {shown.map((t) => (
-            <li key={t.id}>
-              <label>
-                <input type="checkbox" checked={sel.has(t.id)} onChange={() => setSel((s) => { const n = new Set(s); n.has(t.id) ? n.delete(t.id) : n.add(t.id); return n; })} />
-                {t.fav ? <img src={t.fav} width={16} height={16} alt="" /> : <span className="fav" />}
-                <span className="tt"><span className="title">{t.title || t.host}</span><span className="muted">{t.host}</span></span>
-                {SENSITIVE.test(t.url) && <span className="chip warn" title="Looks sensitive">!</span>}
-              </label>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <div className="screen-content">
+        {!paired ? (
+          <PairScreen
+            pairing={pairing}
+            err={err}
+            onPairingChange={setPairing}
+            onPair={pair}
+            onCopy={copy}
+            copied={copied}
+          />
+        ) : (
+          <>
+            {activeTab === "access" && (
+              <AccessScreen
+                tabs={tabs}
+                sel={sel}
+                filter={filter}
+                expiry={expiry}
+                custom={custom}
+                maxReads={maxReads}
+                purpose={purpose}
+                paired={paired}
+                bundles={bundles}
+                now={now}
+                copied={copied}
+                onSelChange={setSel}
+                onFilterChange={setFilter}
+                onExpiryChange={setExpiry}
+                onCustomChange={setCustom}
+                onMaxReadsChange={setMaxReads}
+                onPurposeChange={setPurpose}
+                onCreate={create}
+                onCopy={copy}
+                onRevoke={revoke}
+              />
+            )}
+            {activeTab === "receipt" && (
+              <ReceiptScreen
+                receipts={receipts}
+                handles={handles}
+                onToEnv={toEnv}
+              />
+            )}
+            {activeTab === "secrets" && (
+              <SecretsScreen
+                handles={handles}
+                receipts={receipts}
+                onToEnv={toEnv}
+              />
+            )}
+            {activeTab === "status" && (
+              <>
+                <StatusScreen paired={paired} nano={nano} warm={warm} />
+                <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} />
+              </>
+            )}
+          </>
+        )}
+        <div className="wave-deco" />
+      </div>
 
-      <section className="card">
-        <h3>Access</h3>
-        <div className="seg">
-          {EXPIRY.map(([l, v]) => <button key={l} className={expiry === v ? "on" : ""} onClick={() => setExpiry(v)}>{l}</button>)}
-          <button className={expiry === -1 ? "on" : ""} onClick={() => setExpiry(-1)}>Custom</button>
-        </div>
-        {expiry === -1 && <input type="number" min={1} placeholder="minutes" value={custom} onChange={(e) => setCustom(e.target.value)} />}
-        <label className="row">Read cap
-          <span><button onClick={() => setMaxReads(Math.max(1, maxReads - 1))}>−</button> {expiry === "once" ? 1 : maxReads} <button onClick={() => setMaxReads(maxReads + 1)}>+</button></span>
-        </label>
-        <input placeholder="Purpose (optional)" value={purpose} onChange={(e) => setPurpose(e.target.value)} />
-        <button className="primary" disabled={!sel.size || !paired} onClick={create}>Create access code</button>
-      </section>
-
-      {active.map((b) => (
-        <section className="card code" key={b.code}>
-          <div className="big">{b.code}</div>
-          <div className="muted">{b.tabs.map((t) => t.host).join(", ")}</div>
-          <div className="muted">{Math.max(0, Math.round((b.expiresAt - now) / 1000))}s left · {b.maxReads - b.readsUsed} reads left</div>
-          <div className="row">
-            <button onClick={() => copy(b.code)}>{copied === b.code ? "Copied" : "Copy code"}</button>
-            <button onClick={() => copy(`/bauth ${b.code}`)}>{copied === `/bauth ${b.code}` ? "Copied" : `Copy /bauth ${b.code}`}</button>
-            <button className="danger" onClick={() => confirm(`Revoke ${b.code}?`) && revoke(b.code)}>Revoke</button>
-          </div>
-        </section>
-      ))}
-
-      <CloudRecipes tabs={tabs} paired={paired} readTabIds={readTabIds} />
-
-      {receipts.map((r) => (
-        <section className="card" key={r.at}>
-          <h3>Receipt {r.code}</h3>
-          {r.sites.map((s) => (
-            <details key={s.host}>
-              <summary>{s.host} — shared {s.receipt.shared} · redacted {s.receipt.redacted} · withheld {s.receipt.withheld}</summary>
-              <div>{s.receipt.steps.map((x, i) => <span key={i} className="chip">{x.step}: {x.engine}</span>)}</div>
-              {s.receipt.notes.map((n, i) => <p key={i} className="muted">{n}</p>)}
-              {[...handles.keys()].filter((h) => s.markdown.includes(`{{secret:${h}}}`)).map((h) => (
-                <button key={h} onClick={() => toEnv(h)}>Write {h} to .env.local</button>
-              ))}
-            </details>
-          ))}
-          {!!r.pii?.length && (
-            <details>
-              <summary>{r.pii.length} personal value(s) the agent saw only as placeholders (shown here only)</summary>
-              <ul className="rules">{r.pii.map(([k, v]) => <li key={k}><code>{`{{pii:${k}}}`}</code> = {v}</li>)}</ul>
-            </details>
-          )}
-        </section>
-      ))}
+      {paired && <BottomNav active={activeTab} onChange={setActiveTab} />}
     </div>
   );
 }
