@@ -1,7 +1,13 @@
 export interface TabRef { tabId: number; url: string; title: string; host: string }
+/**
+ * One access code per tab, limited by time only. The code follows the tab: every page or view the tab shows while
+ * the code is active is captured and processed as it is visited, and a read returns that whole pathway.
+ */
 export interface AccessBundle {
   code: string; tabs: TabRef[]; createdAt: number; expiresAt: number;
-  mode: "once" | "timed"; maxReads: number; readsUsed: number; purpose?: string; revoked: boolean;
+  purpose?: string; revoked: boolean;
+  /** Pages processed so far (for bauth_list). */
+  pages?: number;
 }
 export type Risk = "NONE" | "PII" | "SECRET" | "INJECTION";
 export type Relevance = "KEEP" | "DROP";
@@ -10,8 +16,12 @@ export interface Receipt {
   steps: { step: string; engine: "On-device" | "Cloud" | "Code" }[];
   notes: string[];
 }
-export interface SiteResult { host: string; title: string; markdown: string; receipt: Receipt }
-export interface CaptureResult { code: string; sites: SiteResult[]; merged?: string; error?: string }
+export interface SiteResult {
+  host: string; title: string; markdown: string; receipt: Receipt;
+  /** For pathway reads: the page's path template, short layout fingerprint and when it was last seen. */
+  path?: string; layout?: string; seenAt?: number; visits?: number;
+}
+export interface CaptureResult { code: string; sites: SiteResult[]; merged?: string; error?: string; notes?: string[] }
 
 // WebSocket protocol (JSON text frames)
 export interface Policy {

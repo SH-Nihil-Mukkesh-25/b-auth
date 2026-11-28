@@ -2,9 +2,9 @@
   "parameters": {
     "allow_cloud_recipes": {
       "defaultValue": {
-        "value": "ask"
+        "value": "on"
       },
-      "description": "off | ask | on. Whether site-layout skeletons may be sent to cloud Gemini to build recipes. 'ask' shows the exact payload and waits for a click.",
+      "description": "off | ask | on. on (default): verified page layouts (never values) go to Gemini automatically to build recipes, spaced out and backed off on rate limits. ask: wait for a click per layout.",
       "valueType": "STRING"
     },
     "never_send_hosts": {

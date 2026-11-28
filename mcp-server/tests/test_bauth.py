@@ -15,7 +15,7 @@ EXT = "abcdefghijklmnopabcdefghijklmnop"
 def bundle(code="a#1", **kw):
     now = time.time() * 1000
     d = dict(code=code, tabs=[dict(tabId=1, url="http://x.test/a", title="A", host="x.test")],
-             createdAt=now, expiresAt=now + 60_000, mode="timed", maxReads=2, readsUsed=0, revoked=False)
+             createdAt=now, expiresAt=now + 60_000, revoked=False)
     d.update(kw)
     return d
 
@@ -47,10 +47,13 @@ def test_registry_cases():
     r = Registry()
     with pytest.raises(BauthError, match="UNKNOWN_CODE"):
         r.check("zz#9")
-    r.upsert(Bundle(**bundle(maxReads=1)))
-    r.consume("A#1")  # case-insensitive
-    with pytest.raises(BauthError, match="READS_EXHAUSTED"):
-        r.consume("a#1")
+    r.upsert(Bundle(**bundle()))
+    for _ in range(25):  # no read cap: only the timer limits a code
+        r.consume("A#1")  # case-insensitive
+    assert r.check("a#1").reads == 25
+    # an older extension that still sends mode/maxReads is accepted, and the cap is ignored
+    r.upsert(Bundle(**bundle("a#9", mode="once", maxReads=1, readsUsed=1)))
+    r.consume("a#9")
     r.upsert(Bundle(**bundle("a#2", expiresAt=1)))
     with pytest.raises(BauthError, match="EXPIRED"):
         r.check("a#2")
@@ -107,7 +110,7 @@ async def test_read_round_trip_and_audit_has_no_text():
         assert res["sites"][0]["markdown"].startswith("hello")
         rec = build_record("a#1", "http://x.test/a", res["sites"][0]["receipt"])
         assert "hello" not in json.dumps(rec)
-        assert reg.check("a#1").readsUsed == 1
+        assert reg.check("a#1").reads == 1
     finally:
         await br.stop()
 
@@ -161,7 +164,7 @@ def test_policy_falls_back_to_template(monkeypatch):
     monkeypatch.setattr(policy, "_remote", lambda: (_ for _ in ()).throw(RuntimeError("offline")))
     pol = policy.get_policy()
     assert pol["source"] == "template"
-    assert pol["values"]["allow_cloud_recipes"] == "ask"
+    assert pol["values"]["allow_cloud_recipes"] == "on"  # layouts go to Gemini by default (values never do)
     assert "mail.google.com" in pol["values"]["never_send_hosts"]
     assert pol["values"]["spotcheck_rate"] == 0.05
     policy._cache.clear()
@@ -221,3 +224,15 @@ def test_recipe_store_accepts_value_type_rules():
     bad = {"regions": [{"match": {"type": "jane doe"}, "action": "keep"}], "fields": []}
     with pytest.raises(recipe_store.RecipeStoreError):
         recipe_store.validate("app.test", "/analytics/dashboard", "a" * 64, bad, {"v": 1})
+
+
+def test_render_shows_the_tab_pathway():
+    from bauth_mcp.server import render
+
+    site = lambda path, layout, md: dict(host="x.test", title="T", markdown=md, path=path, layout=layout, seenAt=0, visits=2,
+                                         receipt=dict(shared=1, redacted=0, withheld=0, handles=0, steps=[], notes=[]))
+    out = render(dict(code="a#1", sites=[site("/receivables", "3fa9c1d2e4b5", "r"), site("/ledger", "77aa01b2c3d4", "l")],
+                      notes=["1 page still processing"]))
+    assert out.startswith("_1 page still processing_")
+    assert "## x.test/receivables — T (layout 3fa9c1d2e4b5" in out and "visited 2x" in out
+    assert "## x.test/ledger" in out

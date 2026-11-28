@@ -2,7 +2,7 @@
 
 **Let a coding agent read a signed-in browser page, with personal data and secrets removed before the agent sees anything.**
 
-B-Auth is a Chrome extension plus a small local MCP server. You pick the tabs you want to share, get a short access code (`a#1`), and give that code to your coding agent. The agent asks for the page through MCP, and only cleaned text comes back.
+B-Auth is a Chrome extension plus a small local MCP server. You share a tab and get a short access code (`a#1`), valid for the time you choose. As you browse in that tab, every page or view you open is captured and cleaned on your device. Give the code to your coding agent: it asks through MCP and gets the cleaned text of every page you visited in that tab.
 
 > Status: working prototype, tested on Windows with OpenCode. See [What works](#what-works-and-what-does-not) before relying on it.
 
@@ -20,41 +20,11 @@ B-Auth is a Chrome extension plus a small local MCP server. You pick the tabs yo
 
 ## How it works
 
-You pick tabs in the side panel and get an access code. The agent uses the code; everything below happens after that.
+You share a tab in the side panel and get an access code. Pages are processed as you browse; the agent's read returns them all.
 
-```mermaid
-flowchart TB
-    A["Coding agent<br/>bauth_read(code, purpose)"]
-    B["Local MCP server<br/>127.0.0.1 only<br/>checks code, expiry, reads left"]
-    C["Chrome extension<br/>side panel, tab-bound capture"]
+![How B-Auth works](images/flow.png)
 
-    A --> B --> C
-
-    subgraph DEVICE["On your device"]
-        direction LR
-        S1["1 Extract (code)<br/>visible text only"]
-        S2["2 Shrink (code)<br/>lines relevant<br/>to your purpose"]
-        S3["3 Detect (code)<br/>keys, PII<br/>regex + checksums"]
-        S4["4 Gemini Nano<br/>on-device judge<br/>labels only<br/>fails closed"]
-        S5["5 Enforce (code)<br/>redact, handles,<br/>withhold injections"]
-        S1 --> S2 --> S3 --> S4 --> S5
-    end
-
-    C --> DEVICE
-    DEVICE -->|"cleaned text"| R["Agent receives<br/>cleaned Markdown + receipt"]
-    DEVICE -.->|"optional: merge tabs,<br/>shorten long text"| G["Cloud Gemini<br/>cleaned text only,<br/>output re-scanned"]
-    G -.-> R
-
-    F["Firebase (optional): Firestore audit with metadata only"]
-    R ~~~ F
-
-    style S4 fill:#dbe7f5,stroke:#2f6fb5,stroke-width:2px
-    style DEVICE fill:#f3f3f3,stroke:#999
-    style G stroke-dasharray: 5 5
-    style F stroke-dasharray: 5 5
-```
-
-Solid arrows are the default path. Dashed boxes are optional and off unless Firebase is set up. Of the Firebase services in the original design, only the Firestore audit write exists in code, and it has not been confirmed against a real project.
+Black boxes run on your device. The red box is what the agent receives through the local MCP server (127.0.0.1 only). The purple box is the only cloud step: Gemini sees a page's verified layout (tags, roles, labels confirmed in the site's public code, value types), never its values, and the recipe it writes is shared through Firestore. Diagram source: [`docs/diagrams/flow.html`](docs/diagrams/flow.html) (re-render with `docs/diagrams/render.sh`).
 
 ## How the page structure is extracted
 
@@ -76,30 +46,25 @@ Measured: a test page with 68 planted markers (28 visible, 40 hidden) kept every
 
 Rules the design keeps to:
 
-- **Models label, code decides.** Nano never writes text the agent sees. It can add a redaction, never remove one that code found.
-- **Fail closed.** If Gemini Nano is unavailable the read fails (`NANO_UNAVAILABLE`). It never falls back to the cloud.
-- **Cloud is optional and sees cleaned text only.** A cloud Gemini step (merge several tabs, shorten text) exists but is off unless Firebase is configured, and its output is re-scanned.
-- **Tab-bound.** A code is tied to the tab and its URL. If the tab navigates elsewhere the read is refused (`TAB_MOVED`).
-- **Secrets stay in the browser.** A secret becomes a handle such as `{{secret:vercel_stripe}}`. You can write the real value into the agent project's `.env.local` from the receipt, and the value is never returned to the agent.
+- **Models label, code decides.** Nano never writes text the agent sees. It can add a redaction, never remove one that code made.
+- **Fail closed.** If Gemini Nano is unavailable a page is not processed and the read says so. It never falls back to the cloud.
+- **The cloud never sees values.** Only a verified layout goes to Gemini (to build a recipe); page text never leaves your machine except as the cleaned text your local agent reads.
+- **One code per tab, time-limited.** The code follows the tab as you browse; Stop ends it at once. Sharing keeps running when the side panel is closed.
+- **Secrets stay in the browser.** A secret becomes a handle such as `{{secret:vercel_stripe}}`; personal data becomes a stable placeholder such as `{{pii:email_1}}`. You can write a secret into the agent project's `.env.local` from the panel; the value is never returned to the agent.
 
 ### Screenshots
 
-**Extension side panel**: paired, Nano ready, tabs picked, access code `a#1` created.
+**Extension side panel**: one code (`a#1`) for the shared tab. Each page or view you opened is a row: status, path, when it was seen, how often you visited it, and a coloured layout chip (same colour, same layout). The current page is outlined; recipe status shows per page, including a rate-limited retry. Clicking a page takes you to it.
 
 ![Side panel](images/extension-side-panel.png)
 
-**Access valid**: the agent reads a Vercel deployments page and answers from it. A personal-data field was redacted (`[redacted:pii]`).
+**Agent read** (earlier version): the agent reads a Vercel deployments page and answers from it. Reads now return every page of the tab, with personal data as `{{pii:…}}` placeholders instead of `[redacted:pii]`.
 
 ![Agent read allowed](images/agent-read-allowed.png)
 
-**Access refused**: the shared tab had navigated away, so the read is refused with `TAB_MOVED`. This is the tab-moved case, not a revoked code.
-
-![Agent read refused](images/agent-read-refused-tab-moved.png)
-
-**Retracted** : Shows retracted information on PII, which hides username, password and their mobile number. this has been tested on the mail that i've recieved from a sender
+**Personal data hidden** (earlier version): an email tested from a real inbox; username, password and phone number are hidden.
 
 ![retract](images/retract.png)
-
 
 ## What works and what does not
 
@@ -110,7 +75,6 @@ Rules the design keeps to:
 - Gemini Nano judging on-device. Warm calls took about 4 to 10 seconds per 1,000 to 2,500 characters.
 - Redacting emails and phones, turning keys into handles, withholding injection text (demo dashboard), and redacting a password and phone number in a real Gmail message.
 - The page extractor, tested in a Chromium browser against a page with 68 planted markers (28 visible, 40 hidden): all visible kept, no hidden leaked. On the Next.js docs it matched 98.8% of the words Chrome renders. Real reads of a Vercel deployments page and a Gmail message worked.
-- `TAB_MOVED` refusal (screenshot above).
 
 **Implemented, covered by unit tests only (not confirmed live):**
 
@@ -229,7 +193,7 @@ Clients without custom slash commands can say: "Use the bauth_read tool with cod
    Get-Content mcp-server\PAIRING_CODE.txt
    ```
 2. Open the side panel, enter the 6 digits, click **Pair**.
-3. Tick the tabs, choose expiry and read limit, click **Create access code**, and accept the permission prompt.
+3. Choose how long to share (5 min to 4 h), click **Share** next to the tab, and accept the permission prompt. Then browse normally: each page you open appears under the code with a coloured layout chip (same colour = same layout), and the toolbar icon shows ✓ once the page you are on is ready.
 4. In the agent: `/bauth a#1 why is the export failing`.
 
 A new pairing code is generated each time the server starts. Closing the agent stops the server.
@@ -258,7 +222,6 @@ Unit tests do not prove the live flow. To test the extractor in a real browser, 
 | "Pairing rejected" | An old server still holds port 8765. Stop all `bauth_mcp` Python processes, restart the agent, read the new code. |
 | `bauth_status` says `NO_DAEMON` or port busy | Two agents or terminals started servers. Only one process owns the extension connection; the others forward to it. Restart the agent. |
 | `NANO_UNAVAILABLE` | Nano is not ready. Check the panel chip and `chrome://on-device-internals`. This is intended behavior, not a bug. |
-| `TAB_MOVED` | The tab navigated after the code was created. Create a new code. |
 | `TAB_NOT_RENDERED` | The tab was never shown or has no size. Bring it to the front and retry. |
 | `UNKNOWN_CODE` | The server was restarted, so it forgot the code. Re-pair and create a new code. |
 | Cloud step 403 | Enable the Firebase AI Logic API for your project and check API key restrictions, or turn off "Allow cloud condense". |

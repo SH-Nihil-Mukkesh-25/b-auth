@@ -35,11 +35,20 @@ export class Pseudonymizer {
     this.purpose = norm(purpose);
   }
 
+  /** For in-memory session storage (chrome.storage.session): placeholders stay stable across a restart. */
+  toJSON() {
+    return { mode: this.mode, values: [...this.values], byValue: [...this.byValue], counters: this.counters };
+  }
+  static fromJSON(j: { mode: PiiMode; values: [string, string][]; byValue: [string, string][]; counters: Record<string, number> }): Pseudonymizer {
+    const p = new Pseudonymizer(j.mode);
+    j.values.forEach(([k, v]) => p.values.set(k, v));
+    j.byValue.forEach(([k, v]) => p.byValue.set(k, v));
+    Object.assign(p.counters, j.counters);
+    return p;
+  }
+
   private mentioned(v: string): boolean {
-    if (v.length < 3 || !this.purpose) return false;
-    // Whole value only. A trailing "." counts as an end only when it is punctuation ("…test@test.com."), not when
-    // the address continues ("test@test.com.au" must not unlock test@test.com).
-    return new RegExp(`(^|[^a-z0-9@._-])${esc(v)}($|[^a-z0-9@._-]|\\.(?![a-z0-9]))`).test(this.purpose);
+    return mentionedIn(this.purpose, v);
   }
 
   /** Replacement text for one personal value of the given kind (detector kind or recipe pii.* kind). */
@@ -70,4 +79,31 @@ export class Pseudonymizer {
     }
     return out;
   }
+}
+
+/**
+ * Whole value only. A trailing "." counts as an end only when it is punctuation ("…test@test.com."), not when the
+ * address continues ("test@test.com.au" must not unlock test@test.com). purpose must already be normalised.
+ */
+function mentionedIn(purpose: string, v: string): boolean {
+  if (v.length < 3 || !purpose) return false;
+  return new RegExp(`(^|[^a-z0-9@._-])${esc(v)}($|[^a-z0-9@._-]|\\.(?![a-z0-9]))`).test(purpose);
+}
+
+/**
+ * Read-time echo. Pages are processed when they are visited, before any agent request exists, so the request's own
+ * values are revealed afterwards: a placeholder whose real value the request names (email, phone, name only) is
+ * replaced by that value. Everything else stays a placeholder.
+ */
+export function revealMentioned(text: string, values: Iterable<[string, string]>, purpose: string): { text: string; revealed: number } {
+  const p = norm(purpose);
+  let revealed = 0;
+  let out = text;
+  for (const [name, value] of values) {
+    const kind = name.replace(/_\d+$/, "");
+    if (!ECHO.has(kind) || !mentionedIn(p, norm(value))) continue;
+    const ph = `{{pii:${name}}}`;
+    if (out.includes(ph)) { out = out.split(ph).join(value); revealed++; }
+  }
+  return { text: out, revealed };
 }

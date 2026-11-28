@@ -35,8 +35,14 @@ def render(result: dict) -> str:
     for s in result.get("sites", []):
         r = s.get("receipt", {})
         badges = ", ".join(sorted({x["engine"] for x in r.get("steps", [])}))
+        where = f"{s['host']}{s.get('path') or ''}"
+        meta = " · ".join(x for x in [
+            f"layout {s['layout']}" if s.get("layout") else "",
+            f"seen {time.strftime('%H:%M:%S', time.localtime(s['seenAt'] / 1000))}" if s.get("seenAt") else "",
+            f"visited {s['visits']}x" if (s.get("visits") or 0) > 1 else "",
+        ] if x)
         parts.append(
-            f"## {s['host']} — {s.get('title','')}\n"
+            f"## {where} — {s.get('title','')}" + (f" ({meta})" if meta else "") + "\n"
             f"_shared {r.get('shared',0)} · redacted {r.get('redacted',0)} · withheld {r.get('withheld',0)} "
             f"· handles {r.get('handles',0)} · {badges}_"
             + (f"\n_notes: {'; '.join(r['notes'])}_" if r.get("notes") else "")
@@ -50,6 +56,8 @@ def render(result: dict) -> str:
         )
     if result.get("merged"):
         parts.append("## Merged brief\n" + result["merged"])
+    if result.get("notes"):
+        parts.insert(0, "_" + "; ".join(result["notes"]) + "_")
     return "\n\n---\n\n".join(parts) or "(no content)"
 
 
@@ -66,7 +74,7 @@ def local_list() -> str:
     for b in registry.active():
         left = int((b.expiresAt - time.time() * 1000) / 1000)
         tabs = "; ".join(f"{t.host} ({t.title})" for t in b.tabs)
-        rows.append(f"{b.code}: {tabs} — {left}s left, {b.maxReads - b.readsUsed} reads left")
+        rows.append(f"{b.code}: {tabs} — {left // 60} min {left % 60} s left, {b.pages} page(s) processed so far")
     return "\n".join(rows) or "No active codes."
 
 

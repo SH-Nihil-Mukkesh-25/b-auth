@@ -84,6 +84,8 @@ export interface GuardOptions {
   extraVocab?: string[];
   maxBytes?: number;
   maxDepth?: number;
+  /** Size buildSkeleton shrinks a large layout to (see fitSkeleton). */
+  fitBytes?: number;
 }
 const gateCache = new WeakMap<GuardOptions, Gate>();
 /** The allow decision for these options (shared by build, verify and the recipe engine, so they always agree). */
@@ -265,7 +267,71 @@ export function buildSkeleton(tree: RawNode, url: string, opts?: GuardOptions): 
   const { host, path } = urlTemplate(url, opts);
   const root = buildNode(tree, gateOf(opts));
   finalize(root, false);
-  return { v: 1, host, path, root };
+  return fitSkeleton({ v: 1, host, path, root }, opts?.fitBytes ?? FIT_BYTES);
+}
+
+/** Target size for a skeleton; the guard's hard cap (verifySkeleton maxBytes) is above it. */
+export const FIT_BYTES = 24_000;
+const sizeOf = (s: Skeleton) => JSON.stringify({ ...s, host: "" }).length;
+
+/**
+ * Large apps (seen live: 49,692 bytes) are shrunk instead of rejected. Each step only REMOVES information and is
+ * applied only while the skeleton is still too big, in order of least meaning lost:
+ *   1. flatten unlabeled wrappers (div/span with no role, label or text): their children move up
+ *   2. keep at most 3 class tokens per node
+ *   3. drop class tokens
+ *   4. drop empty leaves (no role, label, text or children)
+ *   5. cut subtrees deeper than 24 levels
+ *   6. keep at most 40 children per node (the first ones)
+ * Deterministic, so the same layout always gives the same fingerprint.
+ */
+export function fitSkeleton(s: Skeleton, maxBytes = FIT_BYTES): Skeleton {
+  if (sizeOf(s) <= maxBytes) return s;
+  const steps: ((n: SkelNode) => SkelNode)[] = [
+    (n) => flattenWrappers(n),
+    (n) => mapNodes(n, (x) => (x.c && x.c.length > 3 ? { ...x, c: x.c.slice(0, 3) } : x)),
+    (n) => mapNodes(n, (x) => { const { c: _c, ...rest } = x; return rest; }),
+    (n) => pruneEmpty(n) ?? { t: n.t },
+    (n) => cutDepth(n, 24),
+    (n) => capChildren(n, 40),
+  ];
+  let cur = s;
+  for (const step of steps) {
+    cur = { ...cur, root: step(cur.root) };
+    if (sizeOf(cur) <= maxBytes) break;
+  }
+  return cur;
+}
+function mapNodes(n: SkelNode, f: (n: SkelNode) => SkelNode): SkelNode {
+  const m = f(n);
+  return m.k ? { ...m, k: m.k.map((k) => mapNodes(k, f)) } : m;
+}
+const isWrapper = (n: SkelNode) => (n.t === "div" || n.t === "span" || n.t === "x-custom") && !n.r && !n.l && !n.x && !n.n;
+function flattenWrappers(n: SkelNode): SkelNode {
+  const kids: SkelNode[] = [];
+  const add = (k: SkelNode) => {
+    const f = flattenWrappers(k);
+    if (isWrapper(f) && f.k?.length) f.k.forEach((c) => kids.push(c));
+    else kids.push(f);
+  };
+  (n.k ?? []).forEach(add);
+  const out: SkelNode = { ...n };
+  if (kids.length) out.k = collapseRepeats(kids); else delete out.k;
+  return out;
+}
+function pruneEmpty(n: SkelNode): SkelNode | null {
+  const kids = (n.k ?? []).map(pruneEmpty).filter((k): k is SkelNode => k !== null);
+  const out: SkelNode = { ...n };
+  if (kids.length) out.k = kids; else delete out.k;
+  return !out.r && !out.l && !out.x && !out.k ? null : out;
+}
+/** Last resort: at most `max` children per node (the first ones, in page order). */
+function capChildren(n: SkelNode, max: number): SkelNode {
+  return n.k ? { ...n, k: n.k.slice(0, max).map((k) => capChildren(k, max)) } : n;
+}
+function cutDepth(n: SkelNode, d: number): SkelNode {
+  if (d <= 0) { const { k: _k, ...rest } = n; return rest; }
+  return n.k ? { ...n, k: n.k.map((k) => cutDepth(k, d - 1)) } : n;
 }
 
 // ---------- verify ----------

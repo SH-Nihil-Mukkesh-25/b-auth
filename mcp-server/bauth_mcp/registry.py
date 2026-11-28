@@ -1,4 +1,4 @@
-"""T3.3 Bundle registry mirror: expiry, read cap, revoke, unknown code."""
+"""T3.3 Bundle registry mirror: expiry, revoke, unknown code. One code per tab, limited by time only."""
 import time
 from typing import Callable, Optional
 
@@ -17,11 +17,12 @@ class Bundle(BaseModel):
     tabs: list[TabRef]
     createdAt: float  # ms epoch
     expiresAt: float
-    mode: str = "timed"
-    maxReads: int = 1
-    readsUsed: int = 0
     purpose: Optional[str] = None
     revoked: bool = False
+    pages: int = 0  # pages processed so far (informational)
+    reads: int = 0  # reads served (informational; there is no read cap, only the timer)
+
+    model_config = {"extra": "ignore"}  # older extensions still send mode/maxReads/readsUsed
 
 
 class BauthError(Exception):
@@ -55,13 +56,11 @@ class Registry:
             raise BauthError("REVOKED", "This code was revoked")
         if self._now() >= b.expiresAt:
             raise BauthError("EXPIRED", "This code has expired")
-        if b.readsUsed >= b.maxReads:
-            raise BauthError("READS_EXHAUSTED", "This code has no reads left")
         return b
 
     def consume(self, code: str) -> Bundle:
         b = self.check(code)
-        b.readsUsed += 1
+        b.reads += 1
         return b
 
     def active(self) -> list[Bundle]:

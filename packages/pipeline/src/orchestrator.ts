@@ -155,47 +155,72 @@ async function recipePath(
   };
 }
 
-/** T2.7 Orchestrator. Any Nano failure rejects the whole read. No cloud model is ever called here (plan v3). */
+export interface PageOutcome {
+  site: SiteResult;
+  handles: Map<string, string>;
+  /** What the recipe lookup found (for the extension's recipe queue): null when recipes are not in use. */
+  lookup: RecipeLookup | null;
+  recipeState: "applied" | "stale" | "none" | "off";
+}
+
+/**
+ * One page, already captured. Used by the extension's per-tab queue (each navigation is captured at once and
+ * processed here in order) and by runBundle. Any Nano failure rejects. No cloud model is ever called here.
+ */
+export async function processCapture(
+  tab: TabRef, cap: Capture, purpose: string, d: Deps, pz: Pseudonymizer, perTab = d.judgeBudgetChars ?? 10000,
+): Promise<PageOutcome> {
+  const L = d.log ?? (() => {});
+  const echoedBefore = pz.echoed;
+  const segs = cap.lines ? cap.lines.map((text, i) => ({ n: i + 1, text })) : stripHtml(cap.html ?? "");
+  let out: TabOut | null = null;
+  let recipeNote = "";
+  let lookup: RecipeLookup | null = null;
+  let recipeState: PageOutcome["recipeState"] = "off";
+  if (d.recipes && cap.lines && cap.parts && cap.tree) {
+    lookup = await d.recipes.lookup(tab, cap);
+    if (lookup.recipe) {
+      const r = await recipePath(cap.lines, cap.parts, cap.tree, lookup as RecipeLookup & { recipe: Recipe }, tab.host, purpose, perTab, d, L, pz);
+      if (r.stale) {
+        await d.recipes.markStale(lookup.recipe, r.stale);
+        recipeNote = `recipe stale (${r.stale}); marked stale and fell back to the full on-device path`;
+        recipeState = "stale";
+        L(recipeNote);
+      } else { out = r; recipeState = "applied"; }
+    } else {
+      recipeNote = `recipe not available: ${lookup.why ?? "none for this layout"}; full on-device path used`;
+      recipeState = "none";
+    }
+  }
+  if (!out) {
+    out = await nanoPath(segs, tab.host, purpose, perTab, d, L, pz);
+    if (recipeNote) out.receipt.notes.unshift(recipeNote);
+  }
+  let text = out.text;
+  if (text.length > d.maxChars) {
+    text = (text.slice(0, d.maxChars) + "\n[truncated]") as CleanedText;
+    out.receipt.notes.push("truncated");
+  }
+  // Tab titles carry personal data too (e.g. "Inbox - you@mail.com"), so they get the same code-level redaction.
+  const title = rescan(cap.title ?? tab.title, pz);
+  if (pz.echoed > echoedBefore) out.receipt.notes.push(`${pz.echoed - echoedBefore} value(s) you named in the purpose shown as is (already known to the agent)`);
+  return { site: { host: tab.host, title, markdown: text, receipt: { host: tab.host, ...out.receipt } }, handles: out.handles, lookup, recipeState };
+}
+
+/** T2.7 Orchestrator: capture and process every tab of a bundle now (tests, one-shot reads). */
 export async function runBundle(b: AccessBundle, purpose: string, d: Deps): Promise<CaptureResult> {
   const sites: SiteResult[] = [];
   const pz = new Pseudonymizer(d.piiMode ?? "tokenize", purpose);
   for (const tab of b.tabs) {
-    const echoedBefore = pz.echoed;
     const L = d.log ?? (() => {});
     L(`${tab.host}${tab.url.slice(tab.url.indexOf("/", 8))}: capturing`);
     const cap = await d.capture(tab.tabId);
     const u = new URL(cap.url), snap = new URL(tab.url);
     if (u.host !== snap.host || u.pathname !== snap.pathname) throw new Error(`TAB_MOVED: ${tab.host}`);
-    const segs = cap.lines ? cap.lines.map((text, i) => ({ n: i + 1, text })) : stripHtml(cap.html ?? "");
     const perTab = Math.max(2500, Math.floor((d.judgeBudgetChars ?? 10000) / b.tabs.length));
-
-    let out: TabOut | null = null;
-    let recipeNote = "";
-    if (d.recipes && cap.lines && cap.parts && cap.tree) {
-      const look = await d.recipes.lookup(tab, cap);
-      if (look.recipe) {
-        const r = await recipePath(cap.lines, cap.parts, cap.tree, look as RecipeLookup & { recipe: Recipe }, tab.host, purpose, perTab, d, L, pz);
-        if (r.stale) {
-          await d.recipes.markStale(look.recipe, r.stale);
-          recipeNote = `recipe stale (${r.stale}); marked stale and fell back to the full on-device path`;
-          L(recipeNote);
-        } else out = r;
-      } else recipeNote = `recipe not available: ${look.why ?? "none for this layout"}; full on-device path used`;
-    }
-    if (!out) {
-      out = await nanoPath(segs, tab.host, purpose, perTab, d, L, pz);
-      if (recipeNote) out.receipt.notes.unshift(recipeNote);
-    }
-    d.stash(out.handles);
-    let text = out.text;
-    if (text.length > d.maxChars) {
-      text = (text.slice(0, d.maxChars) + "\n[truncated]") as CleanedText;
-      out.receipt.notes.push("truncated");
-    }
-    // Tab titles carry personal data too (e.g. "Inbox - you@mail.com"), so they get the same code-level redaction.
-    const title = rescan(tab.title, pz);
-    if (pz.echoed > echoedBefore) out.receipt.notes.push(`${pz.echoed - echoedBefore} value(s) you named in the purpose shown as is (already known to the agent)`);
-    sites.push({ host: tab.host, title, markdown: text, receipt: { host: tab.host, ...out.receipt } });
+    const o = await processCapture({ ...tab, title: tab.title }, { ...cap, title: tab.title }, purpose, d, pz, perTab);
+    d.stash(o.handles);
+    sites.push(o.site);
   }
   d.stashPii?.(pz.values);
   return { code: b.code, sites };
