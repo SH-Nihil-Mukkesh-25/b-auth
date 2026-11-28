@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { Activity, Link, Cpu, Server, Cloud, CheckCircle, ShieldCheck, ToggleLeft, ToggleRight } from "lucide-react";
 import { NanoIllustration } from "../assets/NanoIllustration";
 import type { PanelState } from "../panel-client";
@@ -16,15 +16,11 @@ export function StatusScreen({ status, policy, egress }: Props) {
   const nanoOk = nano.state === "ready";
   const recipes = policy?.values.allow_cloud_recipes;
 
-  const [hybrid, setHybrid] = useState(false);
-  useEffect(() => {
-    chrome.storage?.local?.get("bauthHybridMode").then((r) => setHybrid(r.bauthHybridMode === true)).catch(() => {});
-  }, []);
+  const hybrid = status.hybridMode;
 
   function toggleHybrid() {
     const next = !hybrid;
-    setHybrid(next);
-    P.setHybridMode(next);
+    void P.setHybridMode(next);
   }
 
   return (
@@ -78,11 +74,11 @@ export function StatusScreen({ status, policy, egress }: Props) {
           <ShieldCheck size={18} />
           <span className="section-title-lg">Inference mode</span>
         </div>
-        <div className="status-row" style={{ cursor: "pointer" }} onClick={toggleHybrid}>
+        <button className="status-row status-toggle" type="button" aria-pressed={hybrid} onClick={toggleHybrid}>
           {hybrid ? <ToggleRight size={22} className="status-row-icon" style={{ color: "var(--brand)" }} /> : <ToggleLeft size={22} className="status-row-icon" />}
           <span className="status-row-label">{hybrid ? "Hybrid" : "Strict"}</span>
           <span className="status-row-value status-row-value--muted">{hybrid ? "On-device first, cloud fallback" : "On-device only"}</span>
-        </div>
+        </button>
         {hybrid && <p className="page-subtext" style={{ color: "var(--warn)" }}>⚠ In hybrid mode, if Nano is unavailable, code-scrubbed page text may be sent to the cloud model.</p>}
       </div>
 

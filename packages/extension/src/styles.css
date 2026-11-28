@@ -969,6 +969,9 @@ body {
 }
 .status-row-value--ok { color: var(--ok); }
 .status-row-value--muted { color: var(--fg-muted); }
+.status-toggle { width: 100%; border-inline: 0; border-top: 0; background: transparent; color: inherit; cursor: pointer; text-align: left; }
+.status-toggle:hover { background: var(--brand-bg); }
+.status-toggle:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .nano-feature-card {
   display: flex;

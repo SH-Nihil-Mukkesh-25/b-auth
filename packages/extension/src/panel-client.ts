@@ -9,6 +9,7 @@ import type { Egress } from "./recipes";
 export interface PanelState {
   status: {
     paired: boolean; pairingSaved: boolean; pairError: string; live: string; warm: string;
+    hybridMode: boolean;
     nano: { state: "ready" | "downloadable" | "downloading" | "unavailable"; quota?: number };
   };
   policy: { values: Policy; source: string } | null;
@@ -44,4 +45,13 @@ export const sendLayout = (code: string, key: string) => send({ type: "sendLayou
 export const goto = (code: string, key: string) => send({ type: "goto", code, key });
 export const toEnv = (code: string, handle: string, dir: string) => send({ type: "toEnv", code, handle, dir });
 export const getHybridMode = () => send({ type: "getHybrid" });
-export const setHybridMode = (on: boolean) => send({ type: "setHybrid", on });
+export async function setHybridMode(on: boolean) {
+  // Storage is canonical so this survives screen unmounts and worker/offscreen restarts.
+  await chrome.storage.local.set({ bauthHybridMode: on });
+  // Reflect a successful canonical write immediately; the background state broadcast remains authoritative.
+  if (state) {
+    state = { ...state, status: { ...state.status, hybridMode: on } };
+    listeners.forEach((listener) => listener());
+  }
+  send({ type: "setHybrid", on });
+}
