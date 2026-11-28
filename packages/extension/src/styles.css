@@ -5,8 +5,8 @@
 /* ---- Design Tokens ---- */
 :root {
   /* Surfaces */
-  --bg: #fdf6f0;
-  --bg-gradient: linear-gradient(180deg, #fef5ee 0%, #fdf0e6 100%);
+  --bg: #FFF8F2;
+  --bg-gradient: linear-gradient(180deg, #FFF8F2 0%, #FCEBDD 100%);
   --card: #ffffff;
   --card-border: #f0e0d2;
   --card-shadow: 0 2px 12px rgba(180, 120, 60, 0.08);
@@ -87,7 +87,8 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  background: var(--bg-gradient);
+  background-attachment: fixed;
   color: var(--fg);
   font: var(--fw-normal) var(--fs-base)/1.5 var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -107,7 +108,7 @@ body {
   max-width: 480px;
   margin: 0 auto;
   width: 100%;
-  background: var(--bg);
+  background: transparent;
   position: relative;
 }
 
@@ -119,17 +120,11 @@ body {
   padding: var(--space-md) var(--space-lg);
   height: var(--header-height);
   flex-shrink: 0;
-  background: var(--card);
-  border-bottom: 1px solid var(--card-border);
+  background: transparent;
+  border-bottom: 1px solid #F0E3D8;
   z-index: 10;
 }
-.header-logo { height: 28px; width: auto; }
-.header-title {
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-bold);
-  color: var(--fg);
-  margin-right: auto;
-}
+.header-logo { height: 30px; width: auto; margin-right: auto; }
 .header-actions { display: flex; gap: var(--space-sm); align-items: center; }
 
 /* ---- Status Pill ---- */
@@ -204,17 +199,41 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
-  background: var(--bg);
+  background: transparent;
+  position: relative;
+  z-index: 1;
 }
 
-/* ---- Wave decoration at bottom of content ---- */
+/* ---- Wave decoration at bottom of viewport ---- */
 .wave-deco {
-  width: 100%;
-  height: 60px;
-  flex-shrink: 0;
-  background: linear-gradient(180deg, transparent 0%, rgba(224, 160, 100, 0.08) 40%, rgba(224, 160, 100, 0.15) 100%);
-  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
-  margin-top: auto;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 100px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+.wave-deco::before {
+  content: '';
+  position: absolute;
+  bottom: -24px;
+  left: -15%;
+  right: -15%;
+  height: 100px;
+  background: linear-gradient(180deg, rgba(232, 168, 114, 0.18) 0%, rgba(212, 112, 44, 0.28) 100%);
+  border-radius: 55% 45% 0 0 / 100% 100% 0 0;
+}
+.wave-deco::after {
+  content: '';
+  position: absolute;
+  bottom: -30px;
+  left: 10%;
+  right: -20%;
+  height: 85px;
+  background: linear-gradient(180deg, rgba(240, 185, 135, 0.22) 0%, rgba(212, 112, 44, 0.20) 100%);
+  border-radius: 45% 55% 0 0 / 100% 100% 0 0;
 }
 
 /* ---- Card ---- */
@@ -577,8 +596,8 @@ body {
   padding: var(--space-2xl) var(--space-lg);
 }
 .pair-illustration {
-  width: 180px;
-  height: 160px;
+  width: 150px;
+  height: auto;
   margin-bottom: var(--space-sm);
 }
 .pair-title {
@@ -601,18 +620,28 @@ body {
   justify-content: center;
 }
 .pair-code-input {
-  width: 42px;
-  height: 50px;
-  border: 2px solid var(--card-border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
+  width: 44px;
+  height: 52px;
+  border: 1px solid #F0E3D8;
+  border-radius: 12px;
+  background: #fff;
   color: var(--fg);
-  font: var(--fw-bold) 20px/1 var(--font-mono);
+  font: var(--fw-semibold) 18px/1 var(--font-mono);
   text-align: center;
   outline: none;
   transition: border-color var(--duration) var(--ease);
+  caret-color: var(--brand);
 }
-.pair-code-input:focus { border-color: var(--brand); }
+.pair-code-input:focus { border-color: #D2691E; border-width: 2px; }
+
+/* Error text under pair boxes */
+.pair-error {
+  color: #D0453B;
+  margin: 0;
+  font-size: var(--fs-sm);
+  text-align: center;
+  max-width: 280px;
+}
 .pair-cmd-chip {
   display: flex;
   align-items: center;

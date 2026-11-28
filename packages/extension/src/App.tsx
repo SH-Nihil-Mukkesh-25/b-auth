@@ -202,9 +202,8 @@ export function App() {
             )}
           </>
         )}
-        <div className="wave-deco" />
       </div>
-
+      <div className="wave-deco" aria-hidden="true" />
       {paired && <BottomNav active={activeTab} onChange={setActiveTab} />}
     </div>
   );

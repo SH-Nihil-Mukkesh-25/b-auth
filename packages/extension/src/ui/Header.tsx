@@ -13,7 +13,6 @@ export function Header({ paired }: Props) {
   return (
     <header className="header">
       <img src={logoUrl} alt="B-Auth" className="header-logo" />
-      <span className="header-title">B-Auth</span>
       <div className="header-actions">
         <span className={`status-pill ${paired ? "status-pill--connected" : "status-pill--disconnected"}`}>
           <span className="dot" />
