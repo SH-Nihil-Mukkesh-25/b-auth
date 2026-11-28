@@ -1,6 +1,8 @@
-# B-Auth
+<h1 align="center">
+  <img src="packages/extension/public/icons/logo-full.png" alt="B-Auth" width="320">
+</h1>
 
-**Let a coding agent read a signed-in browser page, with personal data and secrets removed before the agent sees anything.**
+<p align="center"><b>Let a coding agent read a signed-in browser page, with personal data and secrets removed before the agent sees anything.</b></p>
 
 B-Auth is a Chrome extension plus a small local MCP server. You share a tab and get a short access code (`a#1`), valid for the time you choose. As you browse in that tab, every page or view you open is captured and cleaned on your device. Give the code to your coding agent: it asks through MCP and gets the cleaned text of every page you visited in that tab.
 
@@ -54,9 +56,18 @@ Rules the design keeps to:
 
 ### Screenshots
 
-**Extension side panel**: one code (`a#1`) for the shared tab. Each page or view you opened is a row: status, path, when it was seen, how often you visited it, and a coloured layout chip (same colour, same layout). The current page is outlined; recipe status shows per page, including a rate-limited retry. Clicking a page takes you to it.
+The side panel, captured from the mock preview with sample data (`npm run dev -w packages/extension`, then `sh packages/extension/scripts/screenshots.sh` re-captures them all).
 
-![Side panel](images/extension-side-panel.png)
+| | |
+|:---:|:---:|
+| **Pair once.** Ask your agent for the 6-digit code; after this the extension reconnects by itself. | **Reconnecting.** The saved pairing is checked on start; the logo trace resolves into the mark once connected. |
+| <img src="images/panel-pair.png" width="320" alt="Pair screen"> | <img src="images/panel-reconnecting.png" width="320" alt="Reconnecting with the saved pairing"> |
+| **Access: sharing and processing.** One code per tab with a timer (`+15 min`). Each page you opened is a row: status (amber = processing on-device, green = ready), coloured layout chip (same colour = same layout), visits, recipe state. The current page is outlined; clicking a page takes you to it. Below: pick a tab, turn the knob to set how long, share. **Hold to stop** ends a code. | **Receipt.** For each page: shared / protected / withheld counts, the recipe applied, exactly what the agent gets (placeholders, not values), and, folded, what Gemini gets (layout only) and the recipe rules. |
+| <img src="images/panel-access.png" width="320" alt="Access screen with a shared tab and its pages"> | <img src="images/panel-receipt.png" width="320" alt="Receipt for one page"> |
+| **Agent reading, waiting (blue).** The agent's read arrived while a page was still being processed; a blue light circles the card until every page is ready. | **Agent reading (green).** The pages are being returned to the agent; a green light circles the card. |
+| <img src="images/panel-waiting.png" width="320" alt="Agent read waiting for pages"> | <img src="images/panel-reading.png" width="320" alt="Agent reading the tab"> |
+| **Secrets.** Secret handles (write one into your project's `.env.local`) and the real values behind each `{{pii:…}}` placeholder, shown only here. | **Status.** Bridge, Gemini Nano, MCP server and recipe policy, plus every layout sent to Gemini. |
+| <img src="images/panel-secrets.png" width="320" alt="Secrets screen"> | <img src="images/panel-status.png" width="320" alt="Status screen"> |
 
 **Agent read** (earlier version): the agent reads a Vercel deployments page and answers from it. Reads now return every page of the tab, with personal data as `{{pii:…}}` placeholders instead of `[redacted:pii]`.
 

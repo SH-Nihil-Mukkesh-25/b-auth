@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "dev": "vite",
     "prebuild": "node scripts/ensure-config.mjs",
     "build": "vite build",
     "pretypecheck": "node scripts/ensure-config.mjs",
@@ -13,7 +14,12 @@
   "dependencies": {
     "@bauth/pipeline": "*",
     "@bauth/shared": "*",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@number-flow/react": "^0.6.2",
     "firebase": "^13.4.0",
+    "lucide-react": "^1.83.0",
+    "motion": "^14.14.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

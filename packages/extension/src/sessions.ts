@@ -69,6 +69,8 @@ export interface Session {
   pz: Pseudonymizer; // one per tab: the same person keeps the same placeholder across every page
   handles: Map<string, string>; // secret handles
   reads: number;
+  /** Live read state for the panel: an agent read is waiting for pages, or gathering/returning them. Transient. */
+  reading?: "waiting" | "reading";
 }
 
 // ---------- store ----------
@@ -136,7 +138,7 @@ export async function restore() {
   counter = Math.max(counter, d.counter ?? 1);
   for (const raw of d.sessions ?? []) {
     if (sessions.has(raw.code.toLowerCase())) continue;
-    const s: Session = { ...raw, pz: Pseudonymizer.fromJSON(raw.pz), handles: new Map(raw.handles), visits: raw.visits };
+    const s: Session = { ...raw, reading: undefined, pz: Pseudonymizer.fromJSON(raw.pz), handles: new Map(raw.handles), visits: raw.visits };
     // Work that was in flight when the worker stopped: the snapshot is gone, so it is captured again on the next visit.
     for (const v of s.visits) if (v.status === "queued" || v.status === "processing") { v.status = "error"; v.error = "interrupted; open the page again to process it"; }
     sessions.set(s.code.toLowerCase(), s);
@@ -465,9 +467,38 @@ export async function answerRead(code: string, purpose: string): Promise<Capture
   if (!s) throw new Error("UNKNOWN_CODE");
   if (s.revoked) throw new Error("REVOKED");
   if (s.expiresAt <= Date.now()) throw new Error("EXPIRED");
+  readStarted(s);
+  try {
+    return await assembleRead(s, purpose);
+  } finally {
+    readFinished(s);
+  }
+}
+
+/** How long the green "reading" light stays on after a read: assembling is instant, so it would never be seen. */
+const READ_GLOW_MS = 2_500;
+const readGlowTimers = new Map<string, ReturnType<typeof setTimeout>>();
+function readStarted(s: Session) {
+  clearTimeout(readGlowTimers.get(s.code));
+  s.reading = "waiting";
+  changed();
+}
+function readFinished(s: Session) {
+  s.reading = "reading";
+  changed();
+  clearTimeout(readGlowTimers.get(s.code));
+  readGlowTimers.set(s.code, setTimeout(() => { s.reading = undefined; readGlowTimers.delete(s.code); changed(); }, READ_GLOW_MS));
+}
+
+async function assembleRead(s: Session, purpose: string): Promise<CaptureResult> {
   if (!s.closed) await captureNow(s, false); // refresh the page the tab shows now
   const t0 = Date.now();
-  while (s.visits.some((v) => v.status === "queued" || v.status === "processing") && Date.now() - t0 < 100_000) await sleep(500);
+  // Blue while the read waits for pages still being processed; green once it is gathering and returning them.
+  const pendingNow = () => s.visits.some((v) => v.status === "queued" || v.status === "processing");
+  if (!pendingNow()) { s.reading = "reading"; changed(); }
+  while (pendingNow() && Date.now() - t0 < 100_000) await sleep(500);
+  s.reading = "reading";
+  changed();
   const notes: string[] = [];
   const pending = s.visits.filter((v) => v.status === "queued" || v.status === "processing").length;
   if (pending) notes.push(`${pending} page(s) still processing on-device; read again shortly for them`);
@@ -503,12 +534,12 @@ export const placeholders = (code: string) => [...(sessions.get(code.toLowerCase
 // ---------- what the side panel shows ----------
 export type VisitView = Omit<Visit, "cap" | "skel" | "verified"> & { verified: boolean; canReprocess: boolean };
 export interface SessionView {
-  code: string; tab: TabRef; createdAt: number; expiresAt: number; closed: boolean; currentKey?: string; reads: number;
+  code: string; tab: TabRef; createdAt: number; expiresAt: number; closed: boolean; currentKey?: string; reads: number; reading?: "waiting" | "reading";
   visits: VisitView[]; placeholders: [string, string][]; handles: string[];
 }
 export function views(now = Date.now()): SessionView[] {
   return active(now).map((s) => ({
-    code: s.code, tab: s.tab, createdAt: s.createdAt, expiresAt: s.expiresAt, closed: s.closed, currentKey: s.currentKey, reads: s.reads,
+    code: s.code, tab: s.tab, createdAt: s.createdAt, expiresAt: s.expiresAt, closed: s.closed, currentKey: s.currentKey, reads: s.reads, reading: s.reading,
     visits: s.visits.map(({ cap, skel: _skel, verified, ...v }) => ({ ...v, verified: !!verified, canReprocess: !!cap || s.currentKey === v.key })),
     placeholders: [...s.pz.values], handles: [...s.handles.keys()],
   }));

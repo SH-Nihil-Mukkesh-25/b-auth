@@ -70,7 +70,7 @@ S.wireTabEvents();
 const TAB = { id: 7, url: h.page.url, title: "Dashboard", host: "ag.example.com" };
 // Real async work (WebCrypto hashing) runs on the real event loop: let it run between fake-clock steps.
 const tick = () => new Promise((r) => setImmediate(r));
-const settle = async () => { for (let i = 0; i < 40; i++) { await vi.advanceTimersByTimeAsync(250); for (let j = 0; j < 5; j++) await tick(); } };
+const settle = async () => { for (let i = 0; i < 40; i++) { await vi.advanceTimersByTimeAsync(250); for (let j = 0; j < 20; j++) await tick(); } };
 const navigate = async (view: "receivables" | "ledger", title: string) => {
   h.page.view = view; h.page.title = title;
   listeners.message.forEach((f) => f({ type: "bauth:changed" }, { tab: { id: TAB.id } }));
@@ -137,6 +137,20 @@ describe("shared-tab sessions", () => {
     expect(r.sites[1].markdown).not.toContain("eurotech");
     expect(r.sites[0].layout).toMatch(/^[0-9a-f]{12}$/);
     expect(r.notes).toContain("1 value(s) you named in the request are shown as is (already known to the agent)");
+  });
+
+  it("the panel sees an agent read: waiting while pages are processed, then reading, then off", async () => {
+    const s = S.active().find((x) => x.code === "a#1")!;
+    const seen: (string | undefined)[] = [];
+    const off = S.subscribe(() => { if (seen.at(-1) !== s.reading) seen.push(s.reading); });
+    h.page.view = "ledger"; h.page.title = "Ledger (changed)"; // the current page changed: the read must wait for it
+    const p = S.answerRead("a#1", ""); await settle(); await p;
+    // blue while it waited for the changed page, green while returning, then off a moment later
+    expect(seen.filter(Boolean)).toEqual(["waiting", "reading"]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(s.reading).toBeUndefined();
+    expect(S.views().find((v) => v.code === "a#1")).toHaveProperty("reading", undefined);
+    off();
   });
 
   it("no read cap: only the timer ends a code", async () => {
