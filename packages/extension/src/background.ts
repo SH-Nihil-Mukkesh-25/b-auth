@@ -77,17 +77,18 @@ S.configure({
 });
 
 // ---------- the local server: reconnect with the last pairing code ----------
-const PAIR_KEY = "bauthPairing";
+const TOKEN_KEY = "bauthToken"; // long-lived token from the server, after pairing once with the 6-digit code
 let connecting = false;
 async function connect(code?: string) {
   if (connecting || bridge.state === "paired") return;
-  const saved = code ?? (await chrome.storage.local.get(PAIR_KEY))[PAIR_KEY];
+  const saved = code ? undefined : (await chrome.storage.local.get(TOKEN_KEY))[TOKEN_KEY];
   status.pairingSaved = !!saved;
-  if (!saved) { push(); return; }
+  if (!code && !saved) { push(); return; }
   connecting = true;
   try {
-    await bridge.connect(String(saved));
-    await chrome.storage.local.set({ [PAIR_KEY]: String(saved) });
+    await bridge.connect(code ? { pairing: code } : { token: String(saved) });
+    if (bridge.token) await chrome.storage.local.set({ [TOKEN_KEY]: bridge.token });
+    status.pairingSaved = true;
     status.paired = true;
     status.pairError = "";
     S.announceAll(); // the server may have restarted: tell it about every live code again
@@ -96,8 +97,8 @@ async function connect(code?: string) {
   } catch (e: any) {
     status.paired = false;
     status.pairError = code ? e.message : "";
-    // A rejected saved code means the server restarted with a new one: ask for it in the panel.
-    if (/rejected/i.test(String(e?.message))) { await chrome.storage.local.remove(PAIR_KEY); status.pairingSaved = false; }
+    // A rejected token means the server's token file was removed: pair again with a code.
+    if (!code && /rejected/i.test(String(e?.message))) { await chrome.storage.local.remove(TOKEN_KEY); status.pairingSaved = false; }
   } finally { connecting = false; push(); }
 }
 bridge.onState = (st) => {

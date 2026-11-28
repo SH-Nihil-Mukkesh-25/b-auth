@@ -25,9 +25,9 @@ function connect() {
   port.onMessage.addListener((m) => { if (m?.type === "state") { state = m; listeners.forEach((f) => f()); } });
   port.onDisconnect.addListener(() => { port = null; setTimeout(connect, 500); }); // the worker restarted
 }
-connect();
 
-export const subscribe = (f: () => void) => { listeners.add(f); return () => listeners.delete(f); };
+/** Connects on first use (not at import), so a dev-only Chrome stub can be installed first. */
+export const subscribe = (f: () => void) => { if (!port) connect(); listeners.add(f); return () => listeners.delete(f); };
 export const getState = () => state;
 const send = (m: Record<string, unknown>) => port?.postMessage(m);
 
