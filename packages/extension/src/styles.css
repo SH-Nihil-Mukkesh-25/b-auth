@@ -371,6 +371,10 @@ body {
   color: var(--fg-muted);
   pointer-events: none;
 }
+.search-clear { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--fg-muted); cursor: pointer; }
+.search-clear:hover { background: var(--brand-bg); color: var(--brand); }
+.search-clear:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.search-clear svg { position: static; transform: none; pointer-events: auto; }
 
 .tab-list {
   list-style: none;
@@ -776,6 +780,8 @@ body {
   gap: var(--space-sm);
   flex-wrap: wrap;
 }
+.receipt-session-code { display: inline-flex; align-items: center; gap: 7px; }
+.session-state-tag { padding: 3px 8px; border: 1px solid #e5c99a; border-radius: var(--radius-pill); background: #fff7e8; color: #8a5918; font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
 .verified-pill {
   display: inline-flex;
   align-items: center;
@@ -1040,6 +1046,21 @@ body {
   gap: 3px;
 }
 
+/* ---- Cloud Activity ---- */
+.legacy-egress { display: none; }
+.egress-list { display: flex; flex-direction: column; gap: var(--space-sm); margin-top: var(--space-sm); }
+.egress-item { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: #fffdfa; }
+.egress-item--failed { border-color: #ebcfb5; }
+.egress-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.egress-status, .egress-time, .egress-model, .egress-bytes { padding: 3px 7px; border-radius: var(--radius-pill); font-size: 11px; font-weight: var(--fw-semibold); line-height: 1.2; }
+.egress-status--ok { color: var(--ok); background: var(--ok-bg); border: 1px solid rgba(34, 168, 90, .18); }
+.egress-status--failed { color: #a64b18; background: #fff1e7; border: 1px solid #f0c7a8; }
+.egress-time { color: var(--fg-secondary); background: var(--bg); }
+.egress-model { color: #6b4a32; background: #fff4e9; }
+.egress-bytes { color: var(--fg-muted); background: var(--bg); font-family: var(--font-mono); }
+.egress-target { align-self: flex-start; max-width: 100%; padding: 4px 7px; border: 1px solid var(--card-border); border-radius: 6px; background: var(--bg); color: var(--fg-secondary); overflow-wrap: anywhere; }
+.egress-note { margin: 0; padding: 8px 9px; border: 1px solid #f0d4bd; border-radius: var(--radius-sm); background: #fff7ef; color: #80512e; font-size: var(--fs-sm); line-height: 1.4; overflow-wrap: anywhere; }
+
 /* ---- Toast ---- */
 .toast {
   position: fixed;
@@ -1142,6 +1163,13 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .share-row { display: flex; align-items: center; gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--card-border); }
 .share-cta { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .share-hint { margin: 0; font-size: var(--fs-xs); color: var(--fg-muted); line-height: 1.45; }
+.duration-control { display: inline-flex; align-self: flex-start; align-items: stretch; border: 1px solid var(--card-border); border-radius: var(--radius-sm); overflow: hidden; background: var(--card); }
+.duration-step { display: inline-flex; align-items: center; justify-content: center; width: 34px; border: 0; background: var(--bg); color: var(--fg-secondary); cursor: pointer; }
+.duration-step:hover:not(:disabled) { background: var(--brand-bg); color: var(--brand); }
+.duration-step:disabled { color: var(--fg-muted); cursor: not-allowed; }
+.duration-step:focus-visible, .duration-input-wrap input:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.duration-input-wrap { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-inline: 1px solid var(--card-border); color: var(--fg-secondary); font: var(--fw-semibold) var(--fs-sm)/1 var(--font-sans); }
+.duration-input-wrap input { width: 44px; padding: 8px 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; text-align: right; }
 
 /* Detent knob (black in both themes, amber LEDs) */
 .knob { --knob-lit: #ff9a2e; display: flex; flex-direction: column; align-items: center; gap: 10px; flex: none; }

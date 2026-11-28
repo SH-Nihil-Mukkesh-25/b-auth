@@ -46,10 +46,11 @@ export function ReceiptScreen({ sessions, now, open, onOpen, onReread, onSendLay
       {sessions.map((s) => (
         <div className="card" key={s.code}>
           <div className="receipt-title-row">
-            <span className="section-title-lg">{s.code}</span>
+            <span className="receipt-session-code"><span className="section-title-lg">{s.code}</span>{(s.revoked || s.expiresAt <= now) && <span className="session-state-tag">{s.revoked ? "Stopped" : "Expired"}</span>}</span>
             <span className="section-count">{s.tab.host} · {s.visits.length} page(s)</span>
           </div>
           {[...s.visits].sort((a, b) => b.lastSeen - a.lastSeen).map((v) => {
+            const stopped = s.revoked || s.expiresAt <= now;
             const id = `${s.code}|${v.key}`;
             const isOpen = open === id;
             const r = v.site?.receipt;
@@ -91,9 +92,9 @@ export function ReceiptScreen({ sessions, now, open, onOpen, onReread, onSendLay
                     <p className="page-subtext">{RECIPE_LABEL[v.recipe.state]}{v.recipe.note ? `: ${v.recipe.note}` : ""}</p>
                     {r?.notes.map((n, i) => <p key={i} className="page-subtext">{n}</p>)}
                     <div className="row row--wrap">
-                      <button className="btn-outline" onClick={() => onReread(s.code, v.key)} disabled={!v.canReprocess} title={v.canReprocess ? "" : "Open the page again to process it"}><RefreshCw size={14} />Process again</button>
+                      <button className="btn-outline" onClick={() => onReread(s.code, v.key)} disabled={!v.canReprocess} title={stopped ? "This session has stopped" : v.canReprocess ? "" : "Open the page again to process it"}><RefreshCw size={14} />Process again</button>
                       {(v.recipe.state === "ask" || v.recipe.state === "failed" || v.recipe.state === "stale") && v.verified && (
-                        <button className="btn-outline" onClick={() => onSendLayout(s.code, v.key)}><CloudUpload size={14} />Send layout to Gemini</button>
+                        <button className="btn-outline" onClick={() => onSendLayout(s.code, v.key)} disabled={stopped} title={stopped ? "This session has stopped" : ""}><CloudUpload size={14} />Send layout to Gemini</button>
                       )}
                     </div>
                     <details open>

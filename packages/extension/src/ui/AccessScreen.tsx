@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Layers, Search, Crosshair, Sparkles, Code2, AlertTriangle, Check, Globe, Timer, Copy, Plus, ChevronRight } from "lucide-react";
+import { Layers, Search, Crosshair, Sparkles, Code2, AlertTriangle, Check, Globe, Timer, Copy, Plus, Minus, X, ChevronRight } from "lucide-react";
 import { AccessIllustration } from "../assets/AccessIllustration";
 import { DetentKnob } from "./DetentKnob";
 import { HoldToConfirmButton } from "./HoldToConfirm";
@@ -10,10 +10,10 @@ const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 const CODE_HOSTS = /github|gitlab|bitbucket|codeberg|sourcehut/i;
 const AI_HOSTS = /claude\.ai|chatgpt\.com|gemini\.google|copilot/i;
 
-/** Detents of the duration knob, in minutes. */
-export const DURATIONS = [5, 15, 30, 60, 120, 240];
-const durationDisplay = (i: number) => {
-  const m = DURATIONS[Math.round(i)] ?? 60;
+const MIN_DURATION = 5;
+const MAX_DURATION = 240;
+const DURATION_STEP = 5;
+const durationDisplay = (m: number) => {
   return m < 60 ? { value: m, suffix: " min" } : { value: m / 60, suffix: " h" };
 };
 
@@ -52,15 +52,17 @@ interface Props {
 }
 
 export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, now, copied, onCopy, onShare, onStop, onExtend, onGoto, onOpenPage }: Props) {
-  const [filter, setFilter] = useState("");
+  const [tabQuery, setTabQuery] = useState("");
   const [sel, setSel] = useState<Set<number>>(new Set());
-  const [durationIdx, setDurationIdx] = useState(3); // 1 h
-  const sharedTabIds = new Set(sessions.map((s) => s.tab.tabId));
+  const [durationMinutes, setDurationMinutes] = useState(60);
+  const liveSessions = sessions.filter((s) => !s.revoked && s.expiresAt > now);
+  const sharedTabIds = new Set(liveSessions.map((s) => s.tab.tabId));
+  const setDuration = (value: number) => setDurationMinutes(Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(value / DURATION_STEP) * DURATION_STEP)));
   const shown = useMemo(
     () => tabs
-      .filter((t) => !sharedTabIds.has(t.id) && (t.title + t.host).toLowerCase().includes(filter.toLowerCase()))
+      .filter((t) => !sharedTabIds.has(t.id) && (t.title + t.host).toLowerCase().includes(tabQuery.toLowerCase()))
       .sort((a, b) => Number(b.id === activeTabId) - Number(a.id === activeTabId)),
-    [tabs, filter, activeTabId, sessions.length],
+    [tabs, tabQuery, activeTabId, liveSessions.length],
   );
   const chosen = shown.filter((t) => sel.has(t.id));
   const canShare = paired && nanoReady && chosen.length > 0;
@@ -69,13 +71,13 @@ export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, n
     <>
       <div className="access-heading-row">
         <div className="access-heading-text">
-          <h2 className="access-title">{sessions.length ? "Shared with your agent" : "Grant secure access"}</h2>
+          <h2 className="access-title">{liveSessions.length ? "Shared with your agent" : "Grant secure access"}</h2>
           <p className="access-subtitle">One code per tab. Pages are cleaned on this device as you browse; the agent gets every page you visited in that tab.</p>
         </div>
         <div className="access-illus-wrap"><AccessIllustration /></div>
       </div>
 
-      {sessions.map((s) => {
+      {liveSessions.map((s) => {
         const cur = s.visits.find((v) => v.key === s.currentKey);
         return (
           <div className={`code-card${s.reading ? ` code-card--${s.reading}` : ""}`} key={s.code}>
@@ -138,12 +140,11 @@ export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, n
           )}
         </div>
 
-        {shown.length > 6 && (
-          <div className="search-wrap">
+        <div className="search-wrap">
             <Search size={16} />
-            <input className="search-input" placeholder="Search tabs" value={filter} onChange={(e) => setFilter(e.target.value)} />
-          </div>
-        )}
+            <input className="search-input" placeholder="Search tabs" value={tabQuery} onChange={(e) => setTabQuery(e.target.value)} aria-label="Search tabs" />
+            {tabQuery && <button className="search-clear" type="button" onClick={() => setTabQuery("")} aria-label="Clear tab search"><X size={14} /></button>}
+        </div>
 
         <ul className="tab-list" role="listbox" aria-label="Browser tabs" aria-multiselectable="true">
           {shown.map((t) => {
@@ -173,10 +174,15 @@ export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, n
         </ul>
 
         <div className="share-row">
-          <DetentKnob label="Share for" min={0} max={DURATIONS.length - 1} step={1} value={durationIdx} onValueChange={setDurationIdx} display={durationDisplay} size={64} />
+          <DetentKnob label="Share for" min={MIN_DURATION} max={MAX_DURATION} step={DURATION_STEP} value={durationMinutes} onValueChange={setDuration} display={durationDisplay} size={64} />
           <div className="share-cta">
-            <p className="share-hint">Turn the knob to set how long the code works. There is no read limit; Hold to stop ends it early.</p>
-            <button className="btn-primary" disabled={!canShare} onClick={() => { onShare(chosen, DURATIONS[durationIdx]); setSel(new Set()); }}
+            <div className="duration-control" role="group" aria-label="Share duration in minutes">
+              <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes - DURATION_STEP)} disabled={durationMinutes <= MIN_DURATION} aria-label="Decrease duration by 5 minutes"><Minus size={16} /></button>
+              <label className="duration-input-wrap"><input type="number" min={MIN_DURATION} max={MAX_DURATION} step={DURATION_STEP} value={durationMinutes} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Share duration in minutes" /><span>min</span></label>
+              <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes + DURATION_STEP)} disabled={durationMinutes >= MAX_DURATION} aria-label="Increase duration by 5 minutes"><Plus size={16} /></button>
+            </div>
+            <p className="share-hint">Set an exact duration or turn the knob. There is no read limit; Hold to stop ends it early.</p>
+            <button className="btn-primary" disabled={!canShare} onClick={() => { onShare(chosen, durationMinutes); setSel(new Set()); }}
               title={!paired ? "Pair first" : !nanoReady ? "Gemini Nano is needed" : !chosen.length ? "Select a tab" : ""}>
               <Sparkles size={18} />{chosen.length > 1 ? `Share ${chosen.length} tabs` : "Share tab"}
             </button>

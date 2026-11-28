@@ -94,11 +94,27 @@ export function StatusScreen({ status, policy, egress }: Props) {
         </div>
         <p className="page-subtext">Only page layouts (never values) go to Gemini, to build recipes. Page content is never stored in the cloud; Firestore holds layout recipes only.</p>
         {egress.length ? (
-          <ul className="rules">
+          <>
+          <div className="egress-list" role="list">
+            {egress.map((e, i) => (
+              <article className={`egress-item${e.ok ? "" : " egress-item--failed"}`} key={`${e.at}-${i}`} role="listitem">
+                <div className="egress-meta">
+                  <span className={`egress-status ${e.ok ? "egress-status--ok" : "egress-status--failed"}`}>{e.ok ? "Success" : "Failed"}</span>
+                  <time className="egress-time" dateTime={new Date(e.at).toISOString()}>{new Date(e.at).toLocaleTimeString()}</time>
+                  <span className="egress-model">{e.model}</span>
+                  <span className="egress-bytes">{e.bytes} B</span>
+                </div>
+                <code className="egress-target">{e.host}{e.path}</code>
+                {!!e.note && <p className="egress-note">{e.note}</p>}
+              </article>
+            ))}
+          </div>
+          <ul className="rules legacy-egress">
             {egress.map((e, i) => (
               <li key={i}>{new Date(e.at).toLocaleTimeString()} · {e.host}{e.path} · {e.bytes} B · {e.model} · {e.ok ? "ok" : "failed"} {e.note}</li>
             ))}
           </ul>
+          </>
         ) : <p className="secrets-empty">Nothing sent yet.</p>}
       </div>
     </>

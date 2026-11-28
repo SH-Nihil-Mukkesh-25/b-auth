@@ -417,14 +417,15 @@ function queueRecipe(v: Visit, userAsked = false) {
 }
 /** "Send layout" button (policy "ask", or retry after a failure). */
 export function sendLayout(code: string, key: string) {
-  const v = sessions.get(code.toLowerCase())?.visits.find((x) => x.key === key);
-  if (v) { queueRecipe(v, true); changed(); }
+  const s = sessions.get(code.toLowerCase());
+  const v = s?.visits.find((x) => x.key === key);
+  if (s && !s.revoked && s.expiresAt > Date.now() && v) { queueRecipe(v, true); changed(); }
 }
 /** "Process again": uses the page's snapshot, or captures it again if the tab is showing it. */
 export function reread(code: string, key: string) {
   const s = sessions.get(code.toLowerCase());
   const v = s?.visits.find((x) => x.key === key);
-  if (!s || !v) return;
+  if (!s || s.revoked || s.expiresAt <= Date.now() || !v) return;
   if (v.cap) { enqueueProcess(s, v); changed(); }
   else if (s.currentKey === key) { v.processedHash = undefined; void captureNow(s, false); }
   else { v.error = "open the page again to process it (its snapshot was cleared when the browser worker restarted)"; changed(); }
@@ -551,13 +552,15 @@ export const placeholders = (code: string) => [...(sessions.get(code.toLowerCase
 // ---------- what the side panel shows ----------
 export type VisitView = Omit<Visit, "cap" | "skel" | "verified"> & { verified: boolean; canReprocess: boolean };
 export interface SessionView {
-  code: string; tab: TabRef; createdAt: number; expiresAt: number; closed: boolean; currentKey?: string; reads: number; reading?: "waiting" | "reading";
+  code: string; tab: TabRef; createdAt: number; expiresAt: number; revoked: boolean; closed: boolean; currentKey?: string; reads: number; reading?: "waiting" | "reading";
   visits: VisitView[]; placeholders: [string, string][]; handles: string[];
 }
 export function views(now = Date.now()): SessionView[] {
-  return active(now).map((s) => ({
-    code: s.code, tab: s.tab, createdAt: s.createdAt, expiresAt: s.expiresAt, closed: s.closed, currentKey: s.currentKey, reads: s.reads, reading: s.reading,
-    visits: s.visits.map(({ cap, skel: _skel, verified, ...v }) => ({ ...v, verified: !!verified, canReprocess: !!cap || s.currentKey === v.key })),
+  // This is the side-panel's browser-session history, not the set of live codes. A revoked or expired
+  // session can no longer be read or changed, but its receipts remain useful proof of what happened.
+  return all().map((s) => ({
+    code: s.code, tab: s.tab, createdAt: s.createdAt, expiresAt: s.expiresAt, revoked: s.revoked, closed: s.closed, currentKey: s.currentKey, reads: s.reads, reading: s.reading,
+    visits: s.visits.map(({ cap, skel: _skel, verified, ...v }) => ({ ...v, verified: !!verified, canReprocess: !s.revoked && s.expiresAt > now && (!!cap || s.currentKey === v.key) })),
     placeholders: [...s.pz.values], handles: [...s.handles.keys()],
   }));
 }
