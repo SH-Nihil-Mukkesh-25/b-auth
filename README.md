@@ -22,39 +22,9 @@ B-Auth is a Chrome extension plus a small local MCP server. You share a tab and 
 
 You share a tab in the side panel and get an access code. Pages are processed as you browse; the agent's read returns them all.
 
-```mermaid
-flowchart TB
-    A["Coding agent<br/>bauth_read(code, purpose)"]
-    B["Local MCP server<br/>127.0.0.1 only<br/>checks code and expiry"]
-    C["Chrome extension<br/>side panel, tab-bound capture"]
+![How B-Auth works](images/flow.png)
 
-    A --> B --> C
-
-    subgraph DEVICE["On your device"]
-        direction LR
-        S1["1 Extract (code)<br/>visible text only"]
-        S2["2 Shrink (code)<br/>lines relevant<br/>to your purpose"]
-        S3["3 Detect (code)<br/>keys, PII<br/>regex + checksums"]
-        S4["4 Gemini Nano<br/>on-device judge<br/>labels only<br/>fails closed"]
-        S5["5 Enforce (code)<br/>redact, handles,<br/>withhold injections"]
-        S1 --> S2 --> S3 --> S4 --> S5
-    end
-
-    C --> DEVICE
-    DEVICE -->|"cleaned text"| R["Agent receives<br/>cleaned Markdown + receipt"]
-    DEVICE -.->|"optional: merge tabs,<br/>shorten long text"| G["Cloud Gemini<br/>cleaned text only,<br/>output re-scanned"]
-    G -.-> R
-
-    F["Firebase (optional): Firestore audit with metadata only"]
-    R ~~~ F
-
-    style S4 fill:#dbe7f5,stroke:#2f6fb5,stroke-width:2px
-    style DEVICE fill:#f3f3f3,stroke:#999
-    style G stroke-dasharray: 5 5
-    style F stroke-dasharray: 5 5
-```
-
-Solid arrows are the default path. Dashed boxes are optional and off unless Firebase is set up. Of the Firebase services in the original design, only the Firestore audit write exists in code, and it has not been confirmed against a real project.
+Black boxes run on your device. The red box is what the agent receives through the local MCP server (127.0.0.1 only). The purple box is the only cloud step: Gemini sees a page's verified layout (tags, roles, labels confirmed in the site's public code, value types), never its values, and the recipe it writes is shared through Firestore. Diagram source: [`docs/diagrams/flow.html`](docs/diagrams/flow.html) (re-render with `docs/diagrams/render.sh`).
 
 ## How the page structure is extracted
 
@@ -76,30 +46,25 @@ Measured: a test page with 68 planted markers (28 visible, 40 hidden) kept every
 
 Rules the design keeps to:
 
-- **Models label, code decides.** Nano never writes text the agent sees. It can add a redaction, never remove one that code found.
-- **Fail closed.** If Gemini Nano is unavailable the read fails (`NANO_UNAVAILABLE`). It never falls back to the cloud.
-- **Cloud is optional and sees cleaned text only.** A cloud Gemini step (merge several tabs, shorten text) exists but is off unless Firebase is configured, and its output is re-scanned.
-- **Tab-bound.** A code is tied to the tab and its URL. If the tab navigates elsewhere the read is refused (`TAB_MOVED`).
-- **Secrets stay in the browser.** A secret becomes a handle such as `{{secret:vercel_stripe}}`. You can write the real value into the agent project's `.env.local` from the receipt, and the value is never returned to the agent.
+- **Models label, code decides.** Nano never writes text the agent sees. It can add a redaction, never remove one that code made.
+- **Fail closed.** If Gemini Nano is unavailable a page is not processed and the read says so. It never falls back to the cloud.
+- **The cloud never sees values.** Only a verified layout goes to Gemini (to build a recipe); page text never leaves your machine except as the cleaned text your local agent reads.
+- **One code per tab, time-limited.** The code follows the tab as you browse; Stop ends it at once. Sharing keeps running when the side panel is closed.
+- **Secrets stay in the browser.** A secret becomes a handle such as `{{secret:vercel_stripe}}`; personal data becomes a stable placeholder such as `{{pii:email_1}}`. You can write a secret into the agent project's `.env.local` from the panel; the value is never returned to the agent.
 
 ### Screenshots
 
-**Extension side panel**: paired, Nano ready, tabs picked, access code `a#1` created.
+**Extension side panel**: one code (`a#1`) for the shared tab. Each page or view you opened is a row: status, path, when it was seen, how often you visited it, and a coloured layout chip (same colour, same layout). The current page is outlined; recipe status shows per page, including a rate-limited retry. Clicking a page takes you to it.
 
 ![Side panel](images/extension-side-panel.png)
 
-**Access valid**: the agent reads a Vercel deployments page and answers from it. A personal-data field was redacted (`[redacted:pii]`).
+**Agent read** (earlier version): the agent reads a Vercel deployments page and answers from it. Reads now return every page of the tab, with personal data as `{{pii:…}}` placeholders instead of `[redacted:pii]`.
 
 ![Agent read allowed](images/agent-read-allowed.png)
 
-**Access refused**: the shared tab had navigated away, so the read is refused with `TAB_MOVED`. This is the tab-moved case, not a revoked code.
-
-![Agent read refused](images/agent-read-refused-tab-moved.png)
-
-**Retracted** : Shows retracted information on PII, which hides username, password and their mobile number. this has been tested on the mail that i've recieved from a sender
+**Personal data hidden** (earlier version): an email tested from a real inbox; username, password and phone number are hidden.
 
 ![retract](images/retract.png)
-
 
 ## What works and what does not
 
