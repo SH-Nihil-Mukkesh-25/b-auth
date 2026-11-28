@@ -24,6 +24,10 @@ export type DetentKnobProps = {
   label: string;
   min?: number;
   max?: number;
+  /** Lowest valid value announced to assistive technology. */
+  ariaMin?: number;
+  /** The first value that the rotary control can select. */
+  minimumDetent?: number;
   /** Distance between detents. Each detent is one click. */
   step?: number;
   value?: number;
@@ -41,6 +45,8 @@ export type DetentKnobProps = {
   suffix?: string;
   /** Map the raw value to what is shown (e.g. a step index to "45 min" / "4 h"). */
   display?: (value: number) => { value: number; suffix: string };
+  /** Formats arbitrary values, including values between the knob's detents. */
+  formatValue?: (value: number) => string;
   className?: string;
 };
 
@@ -230,21 +236,26 @@ function KnobBody({ pressed = false, rotation, size, tone = "warm" }: {
 /* --------------------------------- The knob -------------------------------- */
 
 export function DetentKnob({
-  bipolar = false, className, defaultValue, format, suffix = "", display, label, max = 10, min = 0,
-  onValueChange, size = 120, sound = true, step = 1, value: controlledValue,
+  ariaMin, bipolar = false, className, defaultValue, display, format, formatValue, label, max = 10, min = 0,
+  minimumDetent = min, onValueChange, size = 120, sound = true, step = 1, suffix = "", value: controlledValue,
 }: DetentKnobProps) {
   const shouldReduceMotion = useReducedMotion();
   const labelId = useId();
   const count = Math.max(1, Math.round((max - min) / step));
   const stepAngle = (HALF_SWEEP * 2) / count;
+  const minimumDetentIndex = clamp(Math.ceil((minimumDetent - min) / step), 0, count);
   const indexOf = useCallback((value: number) => clamp(Math.round((value - min) / step), 0, count), [count, min, step]);
+  const angleForValue = useCallback((rawValue: number) => {
+    const position = (clamp(rawValue, min, max) - min) / (max - min);
+    return -HALF_SWEEP + position * HALF_SWEEP * 2;
+  }, [max, min]);
 
   const [uncontrolledValue, setUncontrolledValue] = useState(() => defaultValue ?? (bipolar ? (min + max) / 2 : min));
   const value = controlledValue ?? uncontrolledValue;
   const index = indexOf(value);
   const [pressed, setPressed] = useState(false);
 
-  const angle = useMotionValue(detentAngle(index, count));
+  const angle = useMotionValue(angleForValue(value));
   const indexRef = useRef(index);
   const dragRef = useRef<{ centreX: number; centreY: number; lastPointerAngle: number; pointerId: number; raw: number } | null>(null);
 
@@ -254,12 +265,14 @@ export function DetentKnob({
     animate(angle, target, SETTLE_SPRING);
   }, [angle, count, shouldReduceMotion]);
 
-  // Follow controlled changes that did not come from the hand on the knob.
+  // Exact values from the text input remain proportional, even between detents.
   useEffect(() => {
-    if (dragRef.current || index === indexRef.current) return;
+    if (dragRef.current) return;
     indexRef.current = index;
-    settleTo(index);
-  }, [index, settleTo]);
+    const target = angleForValue(value);
+    if (shouldReduceMotion) angle.set(target);
+    else animate(angle, target, SETTLE_SPRING);
+  }, [angle, angleForValue, index, shouldReduceMotion, value]);
 
   const commit = useCallback((nextIndex: number, feedback: "detent" | "stop" | null) => {
     if (feedback && sound) playClick(feedback, nextIndex / count);
@@ -272,7 +285,7 @@ export function DetentKnob({
   }, [controlledValue, count, min, onValueChange, sound, step]);
 
   const stepBy = useCallback((delta: number) => {
-    const nextIndex = clamp(indexRef.current + delta, 0, count);
+    const nextIndex = clamp(indexRef.current + delta, minimumDetentIndex, count);
     if (nextIndex === indexRef.current) {
       if (sound) playClick("stop");
       if (!shouldReduceMotion) {
@@ -284,7 +297,7 @@ export function DetentKnob({
     }
     commit(nextIndex, "detent");
     settleTo(nextIndex);
-  }, [angle, commit, count, settleTo, shouldReduceMotion, sound]);
+  }, [angle, commit, count, minimumDetentIndex, settleTo, shouldReduceMotion, sound]);
 
   /** A sprung ball in a notched ring: hang on to the current notch, then fall into the next one. */
   const applyRaw = useCallback((raw: number) => {
@@ -293,18 +306,18 @@ export function DetentKnob({
       const stop = raw < lowest ? lowest : highest;
       const over = raw - stop;
       const give = Math.sign(over) * END_STOP_GIVE * (1 - Math.exp(-Math.abs(over) / END_STOP_GIVE));
-      const stopIndex = raw < lowest ? 0 : count;
+      const stopIndex = raw < lowest ? minimumDetentIndex : count;
       angle.set(stop + give);
       if (stopIndex !== indexRef.current) commit(stopIndex, "detent");
       return;
     }
-    const nearestIndex = Math.round((raw - lowest) / stepAngle);
+    const nearestIndex = clamp(Math.round((raw - lowest) / stepAngle), minimumDetentIndex, count);
     const nearest = detentAngle(nearestIndex, count);
     const offset = (raw - nearest) / (stepAngle / 2);
     const held = nearest + Math.sign(offset) * Math.abs(offset) ** 2.2 * (stepAngle / 2);
     angle.set(held);
     if (nearestIndex !== indexRef.current) commit(nearestIndex, "detent");
-  }, [angle, commit, count, stepAngle]);
+  }, [angle, commit, count, minimumDetentIndex, stepAngle]);
 
   function handlePointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
@@ -318,7 +331,7 @@ export function DetentKnob({
       centreX, centreY,
       lastPointerAngle: (Math.atan2(event.clientY - centreY, event.clientX - centreX) * 180) / Math.PI,
       pointerId: event.pointerId,
-      raw: detentAngle(indexRef.current, count),
+      raw: angleForValue(value),
     };
     setPressed(true);
     getAudioContext();
@@ -354,7 +367,7 @@ export function DetentKnob({
     if (delta === undefined) return;
     event.preventDefault();
     if (event.key === "Home" || event.key === "End") {
-      const target = event.key === "Home" ? 0 : count;
+      const target = event.key === "Home" ? minimumDetentIndex : count;
       if (target !== indexRef.current) { commit(target, "detent"); settleTo(target); }
       return;
     }
@@ -385,7 +398,7 @@ export function DetentKnob({
   }, []);
 
   const shown = display ? display(value) : { value, suffix };
-  const valueText = `${new Intl.NumberFormat("en-US", format).format(shown.value)}${shown.suffix}`;
+  const valueText = formatValue ?? ((rawValue: number) => `${new Intl.NumberFormat("en-US", format).format(display ? display(rawValue).value : rawValue)}${display ? display(rawValue).suffix : suffix}`);
   const bezelSize = size * BEZEL_SCALE;
 
   return (
@@ -394,9 +407,9 @@ export function DetentKnob({
       <div
         aria-labelledby={labelId}
         aria-valuemax={max}
-        aria-valuemin={min}
+        aria-valuemin={ariaMin ?? min}
         aria-valuenow={value}
-        aria-valuetext={valueText}
+        aria-valuetext={valueText(value)}
         className="knob-surface"
         onKeyDown={handleKeyDown}
         onLostPointerCapture={endDrag}
@@ -415,7 +428,7 @@ export function DetentKnob({
       <div className="knob-caption">
         <span className="knob-label" id={labelId}>{label}</span>
         <output aria-hidden="true" className="knob-value">
-          <NumberFlow format={format} locales="en-US" suffix={shown.suffix} value={shown.value} />
+          {formatValue ? formatValue(value) : <NumberFlow format={format} locales="en-US" suffix={shown.suffix} value={shown.value} />}
         </output>
       </div>
     </div>

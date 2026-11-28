@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Layers, Search, Crosshair, Sparkles, Code2, AlertTriangle, Check, Globe, Timer, Copy, Plus, Minus, X, ChevronRight } from "lucide-react";
 import { AccessIllustration } from "../assets/AccessIllustration";
 import { DetentKnob } from "./DetentKnob";
+import { formatDuration, MAX_DURATION_MINUTES, MIN_DURATION_MINUTES } from "./duration";
 import { HoldToConfirmButton } from "./HoldToConfirm";
 import type { SessionView, VisitStatus, RecipeStatus } from "../sessions";
 
@@ -10,12 +11,7 @@ const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 const CODE_HOSTS = /github|gitlab|bitbucket|codeberg|sourcehut/i;
 const AI_HOSTS = /claude\.ai|chatgpt\.com|gemini\.google|copilot/i;
 
-const MIN_DURATION = 5;
-const MAX_DURATION = 240;
-const DURATION_STEP = 5;
-const durationDisplay = (m: number) => {
-  return m < 60 ? { value: m, suffix: " min" } : { value: m / 60, suffix: " h" };
-};
+const KNOB_STEP = 5;
 
 function tabBadge(url: string): { label: string; cls: string; Icon: typeof Code2 } | null {
   if (CODE_HOSTS.test(url)) return { label: "Code", cls: "tab-badge--code", Icon: Code2 };
@@ -54,10 +50,27 @@ interface Props {
 export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, now, copied, onCopy, onShare, onStop, onExtend, onGoto, onOpenPage }: Props) {
   const [tabQuery, setTabQuery] = useState("");
   const [sel, setSel] = useState<Set<number>>(new Set());
-  const [durationMinutes, setDurationMinutes] = useState(60);
+  const [durationMinutes, setDurationMinutes] = useState(15);
+  const [durationInput, setDurationInput] = useState("15");
+  const [durationInputFocused, setDurationInputFocused] = useState(false);
   const liveSessions = sessions.filter((s) => !s.revoked && s.expiresAt > now);
   const sharedTabIds = new Set(liveSessions.map((s) => s.tab.tabId));
-  const setDuration = (value: number) => setDurationMinutes(Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(value / DURATION_STEP) * DURATION_STEP)));
+  const setDuration = (value: number) => {
+    const next = Math.min(MAX_DURATION_MINUTES, Math.max(MIN_DURATION_MINUTES, Math.round(value)));
+    setDurationMinutes(next);
+    if (!durationInputFocused) setDurationInput(String(next));
+  };
+  const commitDurationInput = () => {
+    const parsed = Number(durationInput.trim());
+    if (!durationInput.trim() || !Number.isFinite(parsed)) {
+      setDurationInput(String(durationMinutes));
+      return;
+    }
+    setDuration(parsed);
+  };
+  useEffect(() => {
+    if (!durationInputFocused) setDurationInput(String(durationMinutes));
+  }, [durationInputFocused, durationMinutes]);
   const shown = useMemo(
     () => tabs
       .filter((t) => !sharedTabIds.has(t.id) && (t.title + t.host).toLowerCase().includes(tabQuery.toLowerCase()))
@@ -174,17 +187,38 @@ export function AccessScreen({ tabs, activeTabId, sessions, paired, nanoReady, n
         </ul>
 
         <div className="share-row">
-          <DetentKnob label="Share for" min={MIN_DURATION} max={MAX_DURATION} step={DURATION_STEP} value={durationMinutes} onValueChange={setDuration} display={durationDisplay} size={64} />
-          <div className="share-cta">
-            <div className="duration-control" role="group" aria-label="Share duration in minutes">
-              <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes - DURATION_STEP)} disabled={durationMinutes <= MIN_DURATION} aria-label="Decrease duration by 5 minutes"><Minus size={16} /></button>
-              <label className="duration-input-wrap"><input type="number" min={MIN_DURATION} max={MAX_DURATION} step={DURATION_STEP} value={durationMinutes} onChange={(e) => setDuration(Number(e.target.value))} aria-label="Share duration in minutes" /><span>min</span></label>
-              <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes + DURATION_STEP)} disabled={durationMinutes >= MAX_DURATION} aria-label="Increase duration by 5 minutes"><Plus size={16} /></button>
+          <div className="duration-card">
+            <DetentKnob
+              ariaMin={MIN_DURATION_MINUTES}
+              formatValue={formatDuration}
+              label="Share duration"
+              min={0}
+              max={MAX_DURATION_MINUTES}
+              minimumDetent={KNOB_STEP}
+              step={KNOB_STEP}
+              value={durationMinutes}
+              onValueChange={setDuration}
+              size={64}
+            />
+            <div className="duration-card-controls">
+              <output className="duration-badge" aria-live="polite">{formatDuration(durationMinutes)}</output>
+              <div className="duration-control" role="group" aria-label="Share duration in minutes">
+                <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes - 1)} disabled={durationMinutes <= MIN_DURATION_MINUTES} aria-label="Decrease duration by 1 minute"><Minus size={16} /></button>
+                <label className="duration-input-wrap"><input inputMode="numeric" pattern="[0-9]*" type="text" value={durationInput}
+                  onBlur={() => { commitDurationInput(); setDurationInputFocused(false); }}
+                  onChange={(event) => setDurationInput(event.target.value)}
+                  onFocus={() => setDurationInputFocused(true)}
+                  onKeyDown={(event) => { if (event.key === "Enter") { event.currentTarget.blur(); } }}
+                  aria-label="Share duration in minutes" /><span>min</span></label>
+                <button className="duration-step" type="button" onClick={() => setDuration(durationMinutes + 1)} disabled={durationMinutes >= MAX_DURATION_MINUTES} aria-label="Increase duration by 1 minute"><Plus size={16} /></button>
+              </div>
             </div>
+          </div>
+          <div className="share-cta">
             <p className="share-hint">Set an exact duration or turn the knob. There is no read limit; Hold to stop ends it early.</p>
             <button className="btn-primary" disabled={!canShare} onClick={() => { onShare(chosen, durationMinutes); setSel(new Set()); }}
               title={!paired ? "Pair first" : !nanoReady ? "Gemini Nano is needed" : !chosen.length ? "Select a tab" : ""}>
-              <Sparkles size={18} />{chosen.length > 1 ? `Share ${chosen.length} tabs` : "Share tab"}
+              <Sparkles size={18} />{chosen.length > 1 ? `Share ${chosen.length} tabs for ${formatDuration(durationMinutes)}` : `Share tab for ${formatDuration(durationMinutes)}`}
             </button>
           </div>
         </div>
