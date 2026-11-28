@@ -83,6 +83,13 @@ export const getVersion = () => version;
 export const all = () => [...sessions.values()];
 export const active = (now = Date.now()) => all().filter((s) => !s.revoked && s.expiresAt > now);
 
+// ---------- inference source tracking (set by background.ts from offscreen responses) ----------
+let _pendingSources: ("ON_DEVICE" | "IN_CLOUD")[] = [];
+/** Called by background.ts after each nano offscreen call with the source from the SDK. */
+export function recordInferenceSource(src: "ON_DEVICE" | "IN_CLOUD") { _pendingSources.push(src); }
+/** Drain and return the sources recorded since the last call. */
+export function drainInferenceSources(): ("ON_DEVICE" | "IN_CLOUD")[] { const r = _pendingSources; _pendingSources = []; return r; }
+
 export interface Config {
   nano: NanoEngine;
   quota: () => number;
@@ -328,6 +335,7 @@ async function processVisit(s: Session, v: Visit) {
   const hashAtStart = v.contentHash;
   try {
     const tab: TabRef = { tabId: s.tab.tabId, url: v.url, title: v.title, host: s.tab.host };
+    drainInferenceSources(); // clear any stale data
     const o = await processCapture(tab, { ...v.cap, title: v.title }, "", {
       nano: c.nano, inputQuota: c.quota(), maxChars: 12_000, judgeBudgetChars: 10_000,
       capture: async () => v.cap!, stash: () => {}, log: (m) => c.log(`${s.code} ${v.path}: ${m}`),
@@ -338,6 +346,15 @@ async function processVisit(s: Session, v: Visit) {
         spotcheckRate: policy()?.spotcheck_rate ?? 0.05,
       },
     }, s.pz);
+    // Tag receipt steps with actual inference sources reported by the SDK.
+    const sources = drainInferenceSources();
+    const usedCloud = sources.includes("IN_CLOUD");
+    if (o.site.receipt.steps) {
+      o.site.receipt.steps = o.site.receipt.steps.map((st) => {
+        if (st.engine === "On-device" && usedCloud) return { ...st, engine: "Cloud" as const };
+        return st;
+      });
+    }
     o.handles.forEach((val, k) => s.handles.set(k, val));
     v.site = { ...o.site, path: v.path, layout: v.fingerprint.slice(0, 12) };
     v.processedHash = hashAtStart;

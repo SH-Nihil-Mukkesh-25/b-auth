@@ -29,8 +29,9 @@ describe("A6 one door to cloud models", () => {
     expect(all).toContain("packages/extension/src/ai.ts");
   });
 
-  it("no cloud inference mode outside the door", () => {
-    const bad = all.filter((f) => f !== DOOR && /ONLY_IN_CLOUD|PREFER_IN_CLOUD|PREFER_ON_DEVICE/.test(src(f)));
+  it("no cloud inference mode outside the door and the on-device engine", () => {
+    const AI = "packages/extension/src/ai.ts";
+    const bad = all.filter((f) => f !== DOOR && f !== AI && /ONLY_IN_CLOUD|PREFER_IN_CLOUD|PREFER_ON_DEVICE/.test(src(f)));
     expect(bad).toEqual([]);
   });
 
@@ -45,10 +46,10 @@ describe("A6 one door to cloud models", () => {
     expect(bad).toEqual([]);
   });
 
-  it("the on-device engine is on-device only", () => {
+  it("the on-device engine uses only on-device or prefer-on-device", () => {
     const ai = src("packages/extension/src/ai.ts");
     const modes = [...ai.matchAll(/InferenceMode\.([A-Z_]+)/g)].map((m) => m[1]);
-    expect(new Set(modes)).toEqual(new Set(["ONLY_ON_DEVICE"]));
+    expect(new Set(modes)).toEqual(new Set(["ONLY_ON_DEVICE", "PREFER_ON_DEVICE"]));
   });
 
   it("the door (when present) only accepts a VerifiedSkeleton", () => {

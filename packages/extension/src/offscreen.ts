@@ -4,7 +4,7 @@
  * The background service worker sends it work; App Check tokens are fetched from the background, which holds the
  * paired connection to the local server.
  */
-import { probeNano, warmUpNano, nanoEngine } from "./ai";
+import { probeNano, warmUpNano, nanoEngineWithSource, getHybridMode, setHybridMode } from "./ai";
 import { requestRecipe } from "./cloud-door";
 import { setAppCheckTokenSource } from "./firebase";
 import type { VerifiedSkeleton } from "@bauth/pipeline";
@@ -21,8 +21,13 @@ chrome.runtime.onMessage.addListener((m, _sender, reply) => {
     switch (m.type) {
       case "probe": return probeNano();
       case "warm": return { ms: await warmUpNano() };
-      case "nano": return { text: await nanoEngine(m.prompt, m.schema) };
+      case "nano": {
+        const r = await nanoEngineWithSource(m.prompt, m.schema);
+        return { text: r.text, source: r.source };
+      }
       case "recipe": return requestRecipe(m.verified as VerifiedSkeleton, m.models);
+      case "getHybrid": return { hybrid: await getHybridMode() };
+      case "setHybrid": { await setHybridMode(!!m.on); return { ok: true }; }
       default: throw new Error(`unknown offscreen request ${m.type}`);
     }
   };

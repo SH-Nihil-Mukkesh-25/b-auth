@@ -70,7 +70,10 @@ async function probe() {
 }
 
 S.configure({
-  nano: (prompt, schema) => offscreen<{ text: string }>("nano", { prompt, schema }).then((r) => r.text),
+  nano: (prompt, schema) => offscreen<{ text: string; source?: string }>("nano", { prompt, schema }).then((r) => {
+    if (r.source) S.recordInferenceSource(r.source as "ON_DEVICE" | "IN_CLOUD");
+    return r.text;
+  }),
   quota: () => status.nano.quota ?? 9000,
   log,
   requestRecipe: (v: VerifiedSkeleton, models: string[]) => offscreen("recipe", { verified: v, models }),
@@ -169,6 +172,12 @@ chrome.runtime.onConnect.addListener((port) => {
       case "reread": S.reread(m.code, m.key); break;
       case "sendLayout": S.sendLayout(m.code, m.key); break;
       case "goto": await S.goto(m.code, m.key); break;
+      case "getHybrid": {
+        const r = await offscreen<{ hybrid: boolean }>("getHybrid");
+        port.postMessage({ type: "hybridMode", hybrid: r.hybrid });
+        break;
+      }
+      case "setHybrid": await offscreen("setHybrid", { on: !!m.on }); push(); break;
       case "toEnv": {
         const v = S.handleValue(m.code, m.handle);
         if (v) bridge.send({ type: "secret_handoff", handle: m.handle, value: v, projectDir: m.dir });

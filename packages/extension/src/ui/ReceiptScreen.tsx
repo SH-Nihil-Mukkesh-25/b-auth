@@ -1,5 +1,5 @@
 import React from "react";
-import { FileText, ChevronDown, RefreshCw, CloudUpload } from "lucide-react";
+import { FileText, ChevronDown, RefreshCw, CloudUpload, Cpu, Cloud, Code } from "lucide-react";
 import type { SessionView } from "../sessions";
 import { RECIPE_LABEL, ago, layoutColor } from "./AccessScreen";
 
@@ -10,6 +10,19 @@ interface Props {
   onOpen: (id: string | null) => void;
   onReread: (code: string, key: string) => void;
   onSendLayout: (code: string, key: string) => void;
+}
+
+/** Badge showing what engine processed a page. */
+function InferenceBadge({ steps }: { steps?: { step: string; engine: "On-device" | "Cloud" | "Code" }[] }) {
+  if (!steps || !steps.length) return null;
+  const engines = new Set(steps.map((s) => s.engine));
+  if (engines.has("Cloud")) {
+    return <span className="badge badge--cloud" title="At least one step used cloud inference"><Cloud size={12} /> Cloud (Gemini)</span>;
+  }
+  if (engines.has("On-device")) {
+    return <span className="badge badge--nano" title="All AI steps ran on-device"><Cpu size={12} /> On-device (Gemini Nano)</span>;
+  }
+  return <span className="badge badge--code" title="Processed by code only"><Code size={12} /> Code only</span>;
 }
 
 /** Per page: what the agent gets (cleaned text + receipt), what Gemini gets (layout only), and the recipe. */
@@ -53,11 +66,26 @@ export function ReceiptScreen({ sessions, now, open, onOpen, onReread, onSendLay
                 {isOpen && (
                   <div className="accordion-body">
                     {r && (
-                      <div className="stat-tiles">
-                        <div className="stat-tile"><span className="stat-tile-value stat-tile-value--ok">{r.shared}</span><span className="stat-tile-label">Shared</span></div>
-                        <div className="stat-tile"><span className="stat-tile-value stat-tile-value--brand">{r.redacted}</span><span className="stat-tile-label">Protected</span></div>
-                        <div className="stat-tile"><span className="stat-tile-value stat-tile-value--warn">{r.withheld}</span><span className="stat-tile-label">Withheld</span></div>
-                      </div>
+                      <>
+                        <div style={{ marginBottom: "8px" }}>
+                          <InferenceBadge steps={r.steps} />
+                        </div>
+                        <div className="stat-tiles">
+                          <div className="stat-tile"><span className="stat-tile-value stat-tile-value--ok">{r.shared}</span><span className="stat-tile-label">Shared</span></div>
+                          <div className="stat-tile"><span className="stat-tile-value stat-tile-value--brand">{r.redacted}</span><span className="stat-tile-label">Protected</span></div>
+                          <div className="stat-tile"><span className="stat-tile-value stat-tile-value--warn">{r.withheld}</span><span className="stat-tile-label">Withheld</span></div>
+                        </div>
+                        {r.steps && r.steps.length > 0 && (
+                          <details style={{ marginTop: "6px" }}>
+                            <summary>Processing steps ({r.steps.length})</summary>
+                            <ul className="rules">
+                              {r.steps.map((st, i) => (
+                                <li key={i}><code>{st.step}</code> → <b>{st.engine}</b></li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                      </>
                     )}
                     {v.error && <p className="err">{v.error}</p>}
                     <p className="page-subtext">{RECIPE_LABEL[v.recipe.state]}{v.recipe.note ? `: ${v.recipe.note}` : ""}</p>

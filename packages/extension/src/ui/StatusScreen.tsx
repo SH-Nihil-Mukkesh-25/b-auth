@@ -1,7 +1,8 @@
-import React from "react";
-import { Activity, Link, Cpu, Server, Cloud, CheckCircle, ShieldCheck } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Activity, Link, Cpu, Server, Cloud, CheckCircle, ShieldCheck, ToggleLeft, ToggleRight } from "lucide-react";
 import { NanoIllustration } from "../assets/NanoIllustration";
 import type { PanelState } from "../panel-client";
+import * as P from "../panel-client";
 
 interface Props {
   status: PanelState["status"];
@@ -14,6 +15,18 @@ export function StatusScreen({ status, policy, egress }: Props) {
   const nanoLabel = { ready: "Ready", downloadable: "Needs download", downloading: "Downloading", unavailable: "Unavailable" }[nano.state];
   const nanoOk = nano.state === "ready";
   const recipes = policy?.values.allow_cloud_recipes;
+
+  const [hybrid, setHybrid] = useState(false);
+  useEffect(() => {
+    chrome.storage?.local?.get("bauthHybridMode").then((r) => setHybrid(r.bauthHybridMode === true)).catch(() => {});
+  }, []);
+
+  function toggleHybrid() {
+    const next = !hybrid;
+    setHybrid(next);
+    P.setHybridMode(next);
+  }
+
   return (
     <>
       <div className="section-header">
@@ -54,10 +67,23 @@ export function StatusScreen({ status, policy, egress }: Props) {
           <p className="nano-feature-subtitle">Private. Local. Fast.</p>
           <ul className="nano-feature-list">
             <li className="nano-feature-item"><CheckCircle size={16} /><span>Model {nanoLabel}</span></li>
-            <li className="nano-feature-item"><CheckCircle size={16} /><span>No cloud fallback</span></li>
+            <li className="nano-feature-item"><CheckCircle size={16} /><span>{hybrid ? "Hybrid: on-device first, cloud fallback" : "Strict: values stay on-device, no cloud fallback"}</span></li>
           </ul>
         </div>
         <NanoIllustration className="nano-illustration" />
+      </div>
+
+      <div className="card">
+        <div className="section-header">
+          <ShieldCheck size={18} />
+          <span className="section-title-lg">Inference mode</span>
+        </div>
+        <div className="status-row" style={{ cursor: "pointer" }} onClick={toggleHybrid}>
+          {hybrid ? <ToggleRight size={22} className="status-row-icon" style={{ color: "var(--brand)" }} /> : <ToggleLeft size={22} className="status-row-icon" />}
+          <span className="status-row-label">{hybrid ? "Hybrid" : "Strict"}</span>
+          <span className="status-row-value status-row-value--muted">{hybrid ? "On-device first, cloud fallback" : "On-device only"}</span>
+        </div>
+        {hybrid && <p className="page-subtext" style={{ color: "var(--warn)" }}>⚠ In hybrid mode, if Nano is unavailable, code-scrubbed page text may be sent to the cloud model.</p>}
       </div>
 
       <div className="card">

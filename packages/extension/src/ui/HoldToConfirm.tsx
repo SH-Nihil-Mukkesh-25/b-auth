@@ -2,11 +2,27 @@
  * Hold-to-confirm button: replaces the browser confirm() dialog for destructive actions (stopping a code).
  * Ported from the user's component; Tailwind classes replaced with .hold-* classes in styles.css.
  */
-import { useReducedMotion } from "motion/react";
 import React, {
   type ComponentPropsWithoutRef, type KeyboardEvent, type PointerEvent, type ReactNode,
   useCallback, useEffect, useRef, useState,
 } from "react";
+
+function useReducedMotion() {
+  const [reducedMotion, setReducedMotion] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleChange = () => setReducedMotion(mediaQuery.matches);
+    mediaQuery.addEventListener("change", handleChange);
+    return () => mediaQuery.removeEventListener("change", handleChange);
+  }, []);
+
+  return reducedMotion;
+}
 
 type HoldToConfirmButtonProps = Omit<ComponentPropsWithoutRef<"button">, "children" | "onClick"> & {
   children?: ReactNode;

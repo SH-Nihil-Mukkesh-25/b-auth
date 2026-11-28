@@ -1219,3 +1219,10 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   .code-card--waiting::before, .code-card--reading::before { animation: none; background: var(--glow); }
   .code-card--waiting::after, .code-card--reading::after, .read-banner-dot { animation: none; }
 }
+
+
+/* ---------- inference badges ---------- */
+.badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.badge--nano { color: #15803d; background: #dcfce7; }
+.badge--cloud { color: #9333ea; background: #f3e8ff; }
+.badge--code { color: #64748b; background: #f1f5f9; }

@@ -43,3 +43,5 @@ export const reread = (code: string, key: string) => send({ type: "reread", code
 export const sendLayout = (code: string, key: string) => send({ type: "sendLayout", code, key });
 export const goto = (code: string, key: string) => send({ type: "goto", code, key });
 export const toEnv = (code: string, handle: string, dir: string) => send({ type: "toEnv", code, handle, dir });
+export const getHybridMode = () => send({ type: "getHybrid" });
+export const setHybridMode = (on: boolean) => send({ type: "setHybrid", on });
