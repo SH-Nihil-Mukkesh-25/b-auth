@@ -1,0 +1,100 @@
+<!doctype html>
+<!-- Source of images/flow.png. Rendered with headless Chrome (docs/diagrams/render.sh). Hand-drawn style:
+     self-drawn sketchy strokes, Shantell Sans (tldraw's handwriting face), dashed coloured arrows. -->
+<html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Shantell+Sans:wght@500;700&display=block" rel="stylesheet">
+<style>
+  html, body { margin: 0; background: #fafafa; }
+  svg text { font-family: "Shantell Sans", cursive; }
+</style></head>
+<body>
+<svg id="d" xmlns="http://www.w3.org/2000/svg" width="2000" height="1330" viewBox="0 0 2000 1330"></svg>
+<script>
+const svg = document.getElementById("d");
+// Tiny hand-drawn renderer (no dependencies): each line is drawn twice with a little seeded jitter, like tldraw.
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed / 2147483647) - 0.5; };
+function sketchPath(pts, o) {
+  const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  for (let pass = 0; pass < (o.passes || 2); pass++) {
+    let d = "";
+    pts.forEach(([x, y], i) => {
+      const j = o.jitter ?? 2.2;
+      const px = x + rnd() * j, py = y + rnd() * j;
+      if (i === 0) d += `M${px},${py}`;
+      else { const [qx, qy] = pts[i - 1]; const mx = (qx + x) / 2 + rnd() * j * 1.6, my = (qy + y) / 2 + rnd() * j * 1.6; d += ` Q${mx},${my} ${px},${py}`; }
+    });
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    p.setAttribute("d", d); p.setAttribute("fill", "none"); p.setAttribute("stroke", o.stroke);
+    p.setAttribute("stroke-width", o.strokeWidth); p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round");
+    if (pass === 1) p.setAttribute("opacity", "0.55");
+    g.appendChild(p);
+  }
+  return g;
+}
+const rc = {
+  rectangle: (x, y, w, h, o) => sketchPath([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y + 1]], o),
+  curve: (pts, o) => sketchPath(pts, { ...o, passes: 1, jitter: 1.2 }),
+  linearPath: (pts, o) => sketchPath(pts, { ...o, passes: 1, jitter: 0.8 }),
+};
+const NS = "http://www.w3.org/2000/svg";
+const INK = "#1e1e1e", BLUE = "#4263eb", GREEN = "#0c8a5f", ORANGE = "#e8590c", PURPLE = "#9c36b5", RED = "#e03131";
+
+function box(x, y, w, h, lines, o = {}) {
+  svg.appendChild(rc.rectangle(x, y, w, h, { stroke: o.stroke || INK, strokeWidth: o.sw || 4, roughness: 0.9, bowing: 0.6, seed: x + y }));
+  let ty = y + (o.top || 62);
+  lines.forEach(([t, cls]) => {
+    const el = document.createElementNS(NS, "text");
+    el.setAttribute("x", x + 34); el.setAttribute("y", ty);
+    el.setAttribute("font-size", cls === "h" ? 36 : 29);
+    el.setAttribute("font-weight", cls === "h" ? 700 : 500);
+    el.setAttribute("fill", o.ink || (cls === "h" ? INK : "#3b3b3b"));
+    el.textContent = t;
+    svg.appendChild(el);
+    ty += cls === "h" ? 52 : 42;
+  });
+}
+function arrow(points, color, opts = {}) {
+  const d = rc.curve(points, { stroke: color, strokeWidth: 4, roughness: 0.6, seed: points[0][0] });
+  d.querySelectorAll("path").forEach((p) => p.setAttribute("stroke-dasharray", "16 13"));
+  svg.appendChild(d);
+  const [a, b] = points.slice(-2);
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const head = (s) => [b[0] - 26 * Math.cos(ang + s), b[1] - 26 * Math.sin(ang + s)];
+  svg.appendChild(rc.linearPath([head(0.5), b, head(-0.5)], { stroke: color, strokeWidth: 4, roughness: 0.4 }));
+  if (opts.label) {
+    const el = document.createElementNS(NS, "text");
+    el.setAttribute("x", opts.label[1]); el.setAttribute("y", opts.label[2]);
+    el.setAttribute("font-size", 24); el.setAttribute("fill", color); el.setAttribute("font-weight", 500);
+    el.textContent = opts.label[0];
+    svg.appendChild(el);
+  }
+}
+
+// Row 1 (left to right)
+box(70, 40, 520, 250, [["Share a tab", "h"], ["one code per tab (a#1),", ""], ["timer only, no read cap", ""]]);
+box(740, 40, 560, 250, [["Browse normally", "h"], ["every page or view you open", ""], ["is captured as you go", ""], ["(also with the panel closed)", ""]]);
+box(1450, 40, 500, 250, [["Extract (code)", "h"], ["visible text + structure;", ""], ["hidden text never read", ""]]);
+arrow([[600, 165], [728, 165]], BLUE);
+arrow([[1310, 165], [1438, 165]], BLUE);
+
+// Row 2 (right to left)
+box(1450, 440, 500, 270, [["Apply recipe (code)", "h"], ["if this layout has one:", ""], ["drop / redact / handle", ""], ["by column, label, type", ""]]);
+box(760, 440, 540, 270, [["Code protects values", "h"], ["secrets -> {{secret:...}} handles", ""], ["personal data -> {{pii:email_1}}", ""], ["same person, same placeholder", ""]]);
+box(70, 440, 540, 270, [["Gemini Nano (on-device)", "h"], ["judges only what is left:", ""], ["names, injections, secrets;", ""], ["can only add protection", ""]]);
+arrow([[1700, 302], [1702, 360], [1700, 428]], GREEN);
+arrow([[1438, 575], [1312, 575]], ORANGE);
+arrow([[748, 575], [622, 575]], ORANGE);
+
+// Agent read (bottom)
+box(640, 940, 700, 330, [["Agent reads /bauth a#1", "h"], ["gets every page of that tab, cleaned,", ""], ["with path, layout and time seen;", ""], ["values named in the question shown as is;", ""], ["secrets never leave the browser", ""]], { stroke: RED, sw: 5, ink: PURPLE });
+arrow([[330, 725], [340, 860], [470, 1060], [628, 1090]], BLUE, { label: ["via the local MCP server", 120, 1215] });
+
+// Cloud lane (layouts only)
+box(1450, 940, 500, 330, [["Gemini (cloud)", "h"], ["gets the layout only:", ""], ["tags, roles, public labels,", ""], ["value types. Never values.", ""], ["Recipe shared via Firestore", ""]], { stroke: PURPLE, sw: 4 });
+arrow([[1590, 722], [1585, 830], [1590, 928]], PURPLE, { label: ["no recipe yet: layout only", 1255, 830] });
+arrow([[1830, 928], [1835, 830], [1830, 722]], PURPLE, { label: ["recipe", 1852, 830] });
+
+document.title = "ready";
+</script>
+</body></html>

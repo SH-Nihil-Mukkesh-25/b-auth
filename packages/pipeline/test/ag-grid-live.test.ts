@@ -73,7 +73,7 @@ const emailShyNano: NanoEngine = async (prompt) => {
   }
   return JSON.stringify(out);
 };
-const bundle = (url: string): AccessBundle => ({ code: "a#1", tabs: [{ tabId: 1, url, title: "Dashboard", host: "ag.example.com" }], createdAt: 0, expiresAt: Date.now() + 1e6, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false });
+const bundle = (url: string): AccessBundle => ({ code: "a#1", tabs: [{ tabId: 1, url, title: "Dashboard", host: "ag.example.com" }], createdAt: 0, expiresAt: Date.now() + 1e6, revoked: false });
 const URL_ = "https://ag.example.com/analytics/dashboard";
 
 async function read(lines: string[], purpose: string) {

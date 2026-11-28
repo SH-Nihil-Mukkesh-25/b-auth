@@ -77,7 +77,7 @@ const fakeNano: NanoEngine = async (prompt) => {
 
 const bundle = (url: string): AccessBundle => ({
   code: "a#1", tabs: [{ tabId: 1, url, title: "Customers", host: new URL(url).host }],
-  createdAt: 0, expiresAt: Date.now() + 1e6, mode: "timed", maxReads: 3, readsUsed: 0, revoked: false,
+  createdAt: 0, expiresAt: Date.now() + 1e6, revoked: false,
 });
 const URL_ = "https://app.example.com/customers";
 
