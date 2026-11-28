@@ -1,5 +1,16 @@
 import React, { useMemo } from "react";
-import { Shield, Search, MousePointerClick, Sparkles, Clock, Pen } from "lucide-react";
+import {
+  Layers,
+  ShieldCheck,
+  Search,
+  Crosshair,
+  Sparkles,
+  Pen,
+  Code2,
+  AlertTriangle,
+  Check,
+  Globe,
+} from "lucide-react";
 import { AccessIllustration } from "../assets/AccessIllustration";
 import type { AccessBundle } from "@bauth/shared";
 
@@ -10,10 +21,10 @@ const SENSITIVE = /(bank|paypal|login|accounts\.google|mail\.google|billing)/i;
 const CODE_HOSTS = /github|gitlab|bitbucket|codeberg|sourcehut/i;
 const AI_HOSTS = /claude\.ai|chatgpt\.com|gemini\.google|copilot/i;
 
-function tabBadge(url: string): { label: string; cls: string } | null {
-  if (CODE_HOSTS.test(url)) return { label: "</> Code", cls: "tab-badge--code" };
-  if (AI_HOSTS.test(url)) return { label: "AI", cls: "tab-badge--ai" };
-  if (SENSITIVE.test(url)) return { label: "Sensitive", cls: "tab-badge--sensitive" };
+function tabBadge(url: string): { label: string; cls: string; Icon: typeof Code2 } | null {
+  if (CODE_HOSTS.test(url)) return { label: "Code", cls: "tab-badge--code", Icon: Code2 };
+  if (AI_HOSTS.test(url)) return { label: "AI", cls: "tab-badge--ai", Icon: Sparkles };
+  if (SENSITIVE.test(url)) return { label: "Sensitive", cls: "tab-badge--sensitive", Icon: AlertTriangle };
   return null;
 }
 
@@ -54,41 +65,45 @@ export function AccessScreen({
 
   return (
     <>
-      {/* Page heading */}
-      <div className="row row--between" style={{ alignItems: "flex-start" }}>
-        <div style={{ flex: 1 }}>
-          <h2 className="page-heading">Grant Secure Access</h2>
-          <p className="page-subtext">Select tabs, set policy, and create an access code for your AI agent.</p>
+      {/* Access heading row */}
+      <div className="access-heading-row">
+        <div className="access-heading-text">
+          <h2 className="access-title">Grant secure access</h2>
+          <p className="access-subtitle">Select tabs, set policy, and create an access code for your AI agent.</p>
         </div>
-        <AccessIllustration className="illustration" style={{ width: 90, height: 80 }} />
+        <div className="access-illus-wrap">
+          <AccessIllustration />
+        </div>
       </div>
 
       {/* Tabs card */}
       <div className="card">
         <div className="tab-list-header">
           <div className="section-header">
-            <Shield size={18} />
-            <span>Tabs</span>
-            <span style={{ fontSize: 12, color: "var(--fg-muted)", fontWeight: 400 }}>{sel.size} of {tabs.length} selected</span>
+            <Layers size={18} />
+            <span className="section-title-lg">Tabs</span>
+            <span className="section-count">{sel.size} of {tabs.length} selected</span>
           </div>
           <button
-            className="select-all-btn"
+            className="btn-ghost-sm"
             onClick={() => onSelChange(new Set(shown.map((t) => t.id)))}
           >
-            <MousePointerClick size={14} />
-            Select Active Tab
+            <Crosshair size={14} />
+            Select active tab
           </button>
         </div>
 
-        <div className="search-wrap">
-          <Search size={16} />
-          <input
-            className="search-input"
-            placeholder="Search tabs"
-            value={filter}
-            onChange={(e) => onFilterChange(e.target.value)}
-          />
-        </div>
+        {tabs.length > 6 && (
+          <div className="search-wrap">
+            <Search size={16} />
+            <input
+              className="search-input"
+              placeholder="Search tabs"
+              value={filter}
+              onChange={(e) => onFilterChange(e.target.value)}
+            />
+          </div>
+        )}
 
         <ul className="tab-list" role="listbox" aria-label="Browser tabs">
           {shown.map((t) => {
@@ -100,7 +115,7 @@ export function AccessScreen({
                   <span className="checkbox-wrap">
                     <input
                       type="checkbox"
-                      className="checkbox-input"
+                      className="checkbox-native"
                       checked={selected}
                       onChange={() => {
                         const n = new Set(sel);
@@ -108,16 +123,27 @@ export function AccessScreen({
                         onSelChange(n);
                       }}
                     />
+                    <span className={`checkbox-box${selected ? " checkbox-box--checked" : ""}`} aria-hidden="true">
+                      {selected && <Check size={14} strokeWidth={3} color="#fff" />}
+                    </span>
                   </span>
-                  {t.fav
-                    ? <img src={t.fav} className="tab-favicon" width={20} height={20} alt="" />
-                    : <span className="tab-favicon" />
-                  }
+                  {t.fav ? (
+                    <img src={t.fav} className="tab-favicon" width={24} height={24} alt="" />
+                  ) : (
+                    <span className="tab-favicon-empty" aria-hidden="true">
+                      <Globe size={16} />
+                    </span>
+                  )}
                   <span className="tab-info">
                     <span className="tab-title">{t.title || t.host}</span>
                     <span className="tab-host">{t.host}</span>
                   </span>
-                  {badge && <span className={`tab-badge ${badge.cls}`}>{badge.label}</span>}
+                  {badge && (
+                    <span className={`tab-badge ${badge.cls}`}>
+                      <badge.Icon size={12} />
+                      {badge.label}
+                    </span>
+                  )}
                 </label>
               </li>
             );
@@ -128,15 +154,13 @@ export function AccessScreen({
       {/* Access Policy card */}
       <div className="card">
         <div className="section-header">
-          <Shield size={18} />
-          <span>Access Policy</span>
+          <ShieldCheck size={18} />
+          <span className="section-title-lg">Access policy</span>
         </div>
 
         <div className="row row--between">
           <span style={{ fontSize: 12, color: "var(--fg-secondary)", fontWeight: 500 }}>Expiry (TTL)</span>
-          <div className="row" style={{ gap: 4 }}>
-            <span style={{ fontSize: 12, color: "var(--fg-secondary)", fontWeight: 500 }}>Read Cap</span>
-          </div>
+          <span style={{ fontSize: 12, color: "var(--fg-secondary)", fontWeight: 500 }}>Read cap</span>
         </div>
 
         <div className="row row--between" style={{ gap: 12 }}>

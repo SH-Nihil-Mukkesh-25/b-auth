@@ -3,7 +3,17 @@ import React from "react";
 /** Isometric overlapping cards + padlock for the Access screen. */
 export function AccessIllustration({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 120 110" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Access illustration">
+    <svg
+      className={className}
+      width={96}
+      height={96}
+      style={{ flex: "none" }}
+      viewBox="0 0 120 110"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="Access illustration"
+    >
       {/* Back card */}
       <rect x="20" y="10" width="80" height="65" rx="12" fill="#fde8d0" transform="rotate(-5 60 42)" />
       {/* Front card */}

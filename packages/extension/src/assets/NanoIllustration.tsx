@@ -3,7 +3,17 @@ import React from "react";
 /** Chip / star illustration for the Nano feature card. */
 export function NanoIllustration({ className }: { className?: string }) {
   return (
-    <svg className={className} viewBox="0 0 80 80" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Nano illustration">
+    <svg
+      className={className}
+      width={96}
+      height={96}
+      style={{ flex: "none" }}
+      viewBox="0 0 80 80"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="Nano illustration"
+    >
       {/* Cube body */}
       <path d="M40 15 L65 30 L65 55 L40 70 L15 55 L15 30 Z" fill="#f5c89a" />
       <path d="M40 15 L65 30 L40 45 L15 30 Z" fill="#fde8d0" />

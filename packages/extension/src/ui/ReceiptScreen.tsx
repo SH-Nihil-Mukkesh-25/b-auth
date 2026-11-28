@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Globe, CheckCircle, ChevronDown, Download, Shield, Eye } from "lucide-react";
+import { Globe, CheckCircle, ChevronDown, Download, KeyRound, User, FileText } from "lucide-react";
 import type { SiteResult } from "@bauth/shared";
 
 interface Receipt {
@@ -40,10 +40,10 @@ function Accordion({ title, count, icon, children, defaultOpen }: {
 export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
   if (!receipts.length) {
     return (
-      <div style={{ textAlign: "center", padding: "40px 16px", color: "var(--fg-muted)" }}>
-        <FileTextPlaceholder />
-        <p style={{ marginTop: 12, fontSize: 14 }}>No receipts yet</p>
-        <p style={{ fontSize: 12 }}>Receipts appear after an agent reads your shared tabs.</p>
+      <div className="empty-state">
+        <FileText size={28} color="#D9BFA9" />
+        <p className="empty-state-title">No receipts yet</p>
+        <p className="empty-state-sub">Receipts appear after an agent reads your shared tabs.</p>
       </div>
     );
   }
@@ -61,7 +61,6 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
 
         return (
           <div className="card" key={r.at}>
-            {/* Title row */}
             <div className="receipt-title-row">
               <h2 className="page-heading" style={{ fontSize: 18 }}>Read Receipt · {r.code}</h2>
               {!hasErrors && (
@@ -72,7 +71,6 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
               )}
             </div>
 
-            {/* Site + date */}
             <div className="receipt-site-row">
               <Globe size={16} />
               <span>{r.sites.map((s) => s.host).join(", ")}</span>
@@ -80,7 +78,6 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
               <span>{new Date(r.at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}, {new Date(r.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</span>
             </div>
 
-            {/* Stat tiles */}
             <div className="stat-tiles">
               <div className="stat-tile">
                 <span className="stat-tile-value stat-tile-value--ok">{totalShared}</span>
@@ -96,12 +93,11 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
               </div>
             </div>
 
-            {/* Activity accordion */}
             {r.sites.map((s) => (
               <Accordion
                 key={s.host}
                 title="Activity"
-                icon={<Shield size={16} />}
+                icon={<KeyRound size={16} />}
                 defaultOpen={r.sites.length === 1}
               >
                 <ul>
@@ -113,18 +109,17 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
               </Accordion>
             ))}
 
-            {/* Secret Handoff accordion */}
             {(() => {
               const secretHandles = r.sites.flatMap((s) =>
                 [...handles.keys()].filter((h) => s.markdown.includes(`{{secret:${h}}}`))
               );
               if (!secretHandles.length) return null;
               return (
-                <Accordion title="Secret Handoff" count={secretHandles.length} icon={<Shield size={16} />}>
+                <Accordion title="Secret Handoff" count={secretHandles.length} icon={<KeyRound size={16} />}>
                   {secretHandles.map((h) => (
                     <div key={h} className="row row--between">
                       <code>{`{{secret:${h}}}`}</code>
-                      <button className="btn-outline" style={{ height: 32, fontSize: 11 }} onClick={() => onToEnv(h)}>
+                      <button className="btn-outline" style={{ width: "auto", minHeight: 34, fontSize: 12, padding: "0 12px" }} onClick={() => onToEnv(h)}>
                         <Download size={14} />
                         Write to .env.local
                       </button>
@@ -134,35 +129,29 @@ export function ReceiptScreen({ receipts, handles, onToEnv }: Props) {
               );
             })()}
 
-            {/* PII Vault accordion */}
             {!!r.pii?.length && (
-              <Accordion title="PII Vault" count={r.pii.length} icon={<Eye size={16} />}>
+              <Accordion title="PII Vault" count={r.pii.length} icon={<User size={16} />}>
                 <ul>
                   {r.pii.map(([k, v]) => <li key={k}><code>{`{{pii:${k}}}`}</code> = {v}</li>)}
                 </ul>
               </Accordion>
             )}
 
-            {/* Export button */}
-            <button className="btn-outline" style={{ width: "100%" }}>
-              <Download size={16} />
+            <button
+              className="btn-outline mt-3"
+              onClick={() => {
+                const secretHandles = r.sites.flatMap((s) =>
+                  [...handles.keys()].filter((h) => s.markdown.includes(`{{secret:${h}}}`))
+                );
+                if (secretHandles.length) secretHandles.forEach((h) => onToEnv(h));
+              }}
+            >
+              <Download size={18} />
               Export to .env.local
             </button>
           </div>
         );
       })}
     </>
-  );
-}
-
-function FileTextPlaceholder() {
-  return (
-    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="16" y1="13" x2="8" y2="13" />
-      <line x1="16" y1="17" x2="8" y2="17" />
-      <polyline points="10 9 9 9 8 9" />
-    </svg>
   );
 }

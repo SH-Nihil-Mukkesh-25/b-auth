@@ -27,7 +27,7 @@ export function BottomNav({ active, onChange }: Props) {
           onClick={() => onChange(id)}
           aria-label={label}
         >
-          <Icon />
+          <Icon size={22} />
           <span className="nav-label">{label}</span>
         </button>
       ))}

@@ -1,5 +1,5 @@
 import React from "react";
-import { Link, Cpu, Server, Code, CheckCircle } from "lucide-react";
+import { Activity, Link, Cpu, Server, Code, CheckCircle } from "lucide-react";
 import { NanoIllustration } from "../assets/NanoIllustration";
 import type { NanoState } from "../ai";
 
@@ -21,7 +21,10 @@ export function StatusScreen({ paired, nano, warm }: Props) {
 
   return (
     <>
-      <h2 className="page-heading">System Status</h2>
+      <div className="section-header">
+        <Activity size={20} />
+        <h2 className="page-heading">System Status</h2>
+      </div>
 
       <div className="card">
         <div className="status-rows">
