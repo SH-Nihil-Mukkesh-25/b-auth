@@ -1,7 +1,19 @@
 {
   "name": "b-auth",
   "private": true,
-  "workspaces": ["packages/*", "apps/*"],
-  "scripts": { "test": "npm test --workspaces --if-present", "build:ext": "npm run build -w @bauth/extension" },
-  "devDependencies": { "typescript": "^5.6.0", "vitest": "^2.1.0" }
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces --if-present",
+    "build:ext": "npm run build -w @bauth/extension"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "@rollup/rollup-win32-x64-msvc": "^4.68.9"
+  }
 }
